@@ -46,9 +46,9 @@
 - [x] **零后端本地配置**：支持自定义 OpenAI 兼容接口（DeepSeek / 通义千问 / 智谱 / OpenAI / 本地 Ollama），所有数据存本地 IndexedDB。
 
 ### P1：Windows 桌面端落地与体验打磨
-- [ ] **Tauri 2 轻量化打包**：产出极简 Windows `.exe / .msi` 安装包，复用系统 WebView2。
-- [ ] **原生 HTTP 代理（绕过 CORS）**：借助 `tauri-plugin-http`，彻底解决浏览器直连部分大模型 API 或本地服务的跨域问题。
-- [ ] **置顶伴学模式（Always-on-Top Mini Mode）**：一键切换迷你侧边悬浮窗，方便边看网课/文档边教徒弟。
+- [x] **Tauri 2 轻量化打包**：产出极简 Windows `.exe / .msi` 安装包，复用系统 WebView2。
+- [x] **原生 HTTP 代理（绕过 CORS）**：借助 `tauri-plugin-http`，彻底解决浏览器直连部分大模型 API 或本地服务的跨域问题。
+- [x] **置顶伴学模式（Always-on-Top Mini Mode）**：一键切换迷你侧边悬浮窗，方便边看网课/文档边教徒弟。
 - [x] **徒弟档案导入/导出**：支持将训练好的徒弟打包成 `.json` 文件备份或发给同学测试切磋。
 - [x] **免 Key 交互式演示模式**：内置 1 套预录状态流，评委或 GitHub 访客不填 API Key 也能点击体验核心交互。
 

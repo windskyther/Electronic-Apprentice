@@ -43,7 +43,7 @@ export function verifyExamGroundedness(
     if (!allStepsGuess) {
       violations.push({
         code: 'EMPTY_BRAIN_ANSWER',
-        detail: '徒弟大脑为空，但模型声称可以作答且存在非猜测推理步骤（疑似泄露预训练知识）。',
+        detail: '学生大脑为空，但模型声称可以作答且存在非猜测推理步骤（疑似泄露预训练知识）。',
       });
     }
   }

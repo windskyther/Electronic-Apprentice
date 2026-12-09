@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Eye, EyeOff, Loader2, Lock, X } from 'lucide-react';
+import { detectLocalOllama } from '../../platform/desktop.js';
 import { LLM_PROVIDER_PRESETS } from '../../presets/index.js';
 import type { AppSettings } from '../../store/db.js';
 
@@ -26,6 +27,7 @@ export function SettingsModal({
   const [model, setModel] = useState(settings.model);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [detectingOllama, setDetectingOllama] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   useEffect(() => {
@@ -48,6 +50,19 @@ export function SettingsModal({
     setTesting(false);
   };
 
+  const handleDetectOllama = async () => {
+    setDetectingOllama(true);
+    setTestResult(null);
+    const res = await detectLocalOllama();
+    if (res.ok && res.models[0]) {
+      setBaseUrl('http://localhost:11434/v1');
+      setApiKey('ollama');
+      setModel(res.models[0]);
+    }
+    setTestResult({ ok: res.ok, message: res.message });
+    setDetectingOllama(false);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     await onSave({ mode, baseUrl: baseUrl.trim(), apiKey: apiKey.trim(), model: model.trim() });
@@ -64,12 +79,7 @@ export function SettingsModal({
         className="animate-ea-modal w-full max-w-xl overflow-hidden rounded-3xl border border-[#e7e0d9] bg-[#faf6f2] shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-[#e7e0d9] bg-white px-6 py-4">
-          <div>
-            <h3 className="text-base font-semibold text-[#1c1917]">模型与运行模式</h3>
-            <p className="mt-0.5 text-xs text-[#78716c]">
-              本地直连任意 OpenAI 兼容接口或 Ollama，无需后端服务器
-            </p>
-          </div>
+          <h3 className="text-base font-semibold text-[#1c1917]">模型设置</h3>
           <button
             type="button"
             onClick={onClose}
@@ -83,26 +93,8 @@ export function SettingsModal({
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() => setMode('demo')}
-              className={`rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
-                mode === 'demo'
-                  ? 'border-[#1c1917] bg-white copilot-card-shadow'
-                  : 'border-[#e7e0d9] bg-white/60 hover:bg-white'
-              }`}
-            >
-              <div className="flex items-center justify-between text-xs font-semibold text-[#1c1917]">
-                <span>免 Key 演示模式</span>
-                {mode === 'demo' && <Check className="h-3.5 w-3.5" />}
-              </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-[#6e6760]">
-                零配置离线运行，完整体验三大内置副本的教错、翻车与溯源纠偏。
-              </p>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setMode('live')}
-              className={`rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+              className={`rounded-2xl border px-4 py-3 text-left transition-all cursor-pointer ${
                 mode === 'live'
                   ? 'border-[#1c1917] bg-white copilot-card-shadow'
                   : 'border-[#e7e0d9] bg-white/60 hover:bg-white'
@@ -112,9 +104,21 @@ export function SettingsModal({
                 <span>真实大模型模式</span>
                 {mode === 'live' && <Check className="h-3.5 w-3.5" />}
               </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-[#6e6760]">
-                直连 DeepSeek / 通义千问 / OpenAI / Ollama，支持任意学科自由交互。
-              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMode('demo')}
+              className={`rounded-2xl border px-4 py-3 text-left transition-all cursor-pointer ${
+                mode === 'demo'
+                  ? 'border-[#1c1917] bg-white copilot-card-shadow'
+                  : 'border-[#e7e0d9] bg-white/60 hover:bg-white'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs font-semibold text-[#1c1917]">
+                <span>免 Key 演示模式</span>
+                {mode === 'demo' && <Check className="h-3.5 w-3.5" />}
+              </div>
             </button>
           </div>
 
@@ -191,17 +195,28 @@ export function SettingsModal({
               <div className="flex items-center justify-between gap-2 pt-1">
                 <span className="inline-flex items-center gap-1.5 text-[11px] text-[#78716c]">
                   <Lock className="h-3 w-3 text-[#44403c]" />
-                  仅存于本机 IndexedDB
+                  仅存本机
                 </span>
-                <button
-                  type="button"
-                  disabled={testing || !baseUrl.trim() || !model.trim()}
-                  onClick={handleTest}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-[#faf6f2] px-3 py-1 text-xs font-medium text-[#1c1917] hover:border-[#1c1917] disabled:opacity-50 cursor-pointer"
-                >
-                  {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  测试连接
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={detectingOllama}
+                    onClick={handleDetectOllama}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-[#faf6f2] px-3 py-1 text-xs font-medium text-[#1c1917] hover:border-[#1c1917] disabled:opacity-50 cursor-pointer"
+                  >
+                    {detectingOllama && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    检测 Ollama
+                  </button>
+                  <button
+                    type="button"
+                    disabled={testing || !baseUrl.trim() || !model.trim()}
+                    onClick={handleTest}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-[#faf6f2] px-3 py-1 text-xs font-medium text-[#1c1917] hover:border-[#1c1917] disabled:opacity-50 cursor-pointer"
+                  >
+                    {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    测试连接
+                  </button>
+                </div>
               </div>
 
               {testResult && (

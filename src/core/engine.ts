@@ -18,6 +18,7 @@ import {
   type BrainExtractionPatch,
   type ExamDiagnosis,
   type ExamQuestion,
+  type StudentLevel,
   type TeachingMessage,
 } from './brain/schema.js';
 import {
@@ -31,6 +32,7 @@ import {
   buildApprenticeTeachMessages,
   buildExaminerDiagnosisMessages,
   buildExtractorMessages,
+  buildFoundationGeneratorMessages,
   buildQuestionGeneratorMessages,
 } from './prompts/index.js';
 
@@ -77,10 +79,35 @@ export class ApprenticeEngine {
 
     const teachMessages = buildApprenticeTeachMessages(isolatedView, studentText);
     const apprenticeReply = await this.llm.completeJson(teachMessages, ApprenticeChatReplySchema, {
-      temperature: 0.4,
+      temperature: 0.7,
     });
 
-    const step2 = appendMessage(patchedBrain, 'apprentice', apprenticeReply.reply);
+    const openGaps = patchedBrain.gaps.filter((g) => !g.resolved);
+    const openGapById = new Map(openGaps.map((g) => [g.id, g]));
+    const openGapByNormQ = new Map(
+      openGaps.map((g) => [g.question.trim().toLowerCase().replace(/\s+/g, ' '), g.id])
+    );
+
+    const turnGapIds: string[] = [];
+    if (apprenticeReply.focusedGapId && openGapById.has(apprenticeReply.focusedGapId)) {
+      turnGapIds.push(apprenticeReply.focusedGapId);
+    }
+    for (const incomingGap of patch.upsertGaps) {
+      const matchedId =
+        (incomingGap.id && openGapById.has(incomingGap.id) ? incomingGap.id : undefined) ??
+        openGapByNormQ.get(incomingGap.question.trim().toLowerCase().replace(/\s+/g, ' '));
+      if (matchedId && !turnGapIds.includes(matchedId)) {
+        turnGapIds.push(matchedId);
+      }
+    }
+
+    const step2 = appendMessage(
+      patchedBrain,
+      'apprentice',
+      apprenticeReply.reply,
+      Date.now(),
+      turnGapIds
+    );
 
     return {
       brain: step2.brain,
@@ -189,5 +216,21 @@ export class ApprenticeEngine {
       ...q,
       id: q.id || `gen_q${idx + 1}_${Date.now()}`,
     }));
+  }
+
+  /**
+   * Seeds initial prerequisite foundation nodes for intermediate / advanced students
+   * without leaking the core target misconception of the topic.
+   */
+  async seedFoundation(
+    brain: ApprenticeBrain,
+    level: Exclude<StudentLevel, 'beginner'>,
+    studyMaterial = ''
+  ): Promise<ApprenticeBrain> {
+    const messages = buildFoundationGeneratorMessages(brain.subject, level, studyMaterial);
+    const patch = await this.llm.completeJson(messages, BrainExtractionPatchSchema, {
+      temperature: 0.2,
+    });
+    return applyExtractionPatch(brain, patch, null, Date.now(), 'foundation');
   }
 }

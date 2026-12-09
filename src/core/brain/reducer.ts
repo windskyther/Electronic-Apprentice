@@ -5,6 +5,8 @@ import type {
   ExamDiagnosis,
   KnowledgeGap,
   LearnedRule,
+  NodeOrigin,
+  StudentLevel,
   TeachingMessage,
 } from './schema.js';
 
@@ -31,12 +33,14 @@ function nextId(prefix: string, existingIds: string[]): string {
 export function createEmptyBrain(
   subject: string,
   apprenticeName = '小悟',
-  id?: string
+  id?: string,
+  studentLevel: StudentLevel = 'beginner'
 ): ApprenticeBrain {
   return {
     id: id ?? `brain_${Date.now()}`,
     subject: subject.trim(),
     apprenticeName: apprenticeName.trim() || '小悟',
+    studentLevel,
     concepts: [],
     rules: [],
     gaps: [],
@@ -50,13 +54,15 @@ export function appendMessage(
   brain: ApprenticeBrain,
   role: 'student' | 'apprentice',
   content: string,
-  timestamp = Date.now()
+  timestamp = Date.now(),
+  gapIds?: string[]
 ): { brain: ApprenticeBrain; message: TeachingMessage } {
   const message: TeachingMessage = {
     id: nextId('m', brain.messages.map((m) => m.id)),
     role,
     content: content.trim(),
     timestamp,
+    ...(gapIds !== undefined ? { gapIds: dedupeStrings(gapIds) } : {}),
   };
   return {
     message,
@@ -67,11 +73,63 @@ export function appendMessage(
   };
 }
 
+/**
+ * Computes a dynamic 0..100 mastery score directly from the explicit brain graph:
+ * - Blank beginner starts at 0%; intermediate foundation starts at ~15%; advanced at ~30%.
+ * - Teaching progress (solid concepts, bounded rules, resolved gaps) smoothly raises mastery up to 65%.
+ * - Any active `flawed` node caps teaching mastery at 35% until corrected.
+ * - Exam verification pushes mastery into 70..100% upon passing.
+ */
+export function computeGraphMasteryScore(brain: ApprenticeBrain): number {
+  const { concepts, rules, gaps, studentLevel } = brain;
+  if (concepts.length === 0 && rules.length === 0) return 0;
+
+  const taughtConcepts = concepts.filter((c) => c.origin !== 'foundation');
+  const taughtRules = rules.filter((r) => r.origin !== 'foundation');
+  const hasFlawed = concepts.some((c) => c.status === 'flawed');
+
+  // Pre-class baseline for intermediate / advanced students with only foundation nodes
+  if (taughtConcepts.length === 0 && taughtRules.length === 0) {
+    if (studentLevel === 'advanced') return 30;
+    if (studentLevel === 'intermediate') return 15;
+    return 10;
+  }
+
+  const baseOffset = studentLevel === 'advanced' ? 30 : studentLevel === 'intermediate' ? 15 : 0;
+
+  // Concept quality score (0..26)
+  const conceptPoints = taughtConcepts.reduce((acc, c) => {
+    const statusWeight = c.status === 'solid' ? 1 : c.status === 'vague' ? 0.6 : 0.15;
+    return acc + statusWeight * (0.4 + 0.6 * c.confidence) * 11;
+  }, 0);
+  const conceptScore = Math.min(26, conceptPoints);
+
+  // Rule & boundary clarity score (0..18)
+  const rulePoints = taughtRules.reduce((acc, r) => {
+    const hasBoundary = !r.condition.includes('未说明');
+    return acc + (hasBoundary ? 9 : 5.5);
+  }, 0);
+  const ruleScore = Math.min(18, rulePoints);
+
+  // Gap resolution score (0..18)
+  const totalGaps = gaps.length;
+  const resolvedGaps = gaps.filter((g) => g.resolved).length;
+  const gapScore =
+    totalGaps === 0
+      ? 14
+      : Math.round((resolvedGaps / totalGaps) * 18);
+
+  const raw = Math.round(baseOffset + conceptScore + ruleScore + gapScore);
+  const cap = hasFlawed ? 35 : 65;
+  return Math.max(5, Math.min(cap, raw));
+}
+
 export function applyExtractionPatch(
   brain: ApprenticeBrain,
   patch: BrainExtractionPatch,
-  sourceMessageId: string,
-  now = Date.now()
+  sourceMessageId: string | null,
+  now = Date.now(),
+  origin: NodeOrigin = 'taught'
 ): ApprenticeBrain {
   const concepts: ConceptNode[] = brain.concepts.map((c) => ({
     ...c,
@@ -83,6 +141,7 @@ export function applyExtractionPatch(
     labelToConceptId.set(normalizeLabel(c.label), c.id);
   }
 
+  const explicitlyFlawedConceptIds = new Set<string>();
   for (const incoming of patch.upsertConcepts) {
     const norm = normalizeLabel(incoming.label);
     const existingIndex = concepts.findIndex(
@@ -97,10 +156,14 @@ export function applyExtractionPatch(
         understanding: incoming.understanding.trim(),
         confidence: incoming.confidence,
         status: incoming.status,
-        sourceMessageIds: dedupeStrings([...prev.sourceMessageIds, sourceMessageId]),
+        origin: origin === 'taught' ? 'taught' : prev.origin,
+        sourceMessageIds: sourceMessageId
+          ? dedupeStrings([...prev.sourceMessageIds, sourceMessageId])
+          : prev.sourceMessageIds,
         updatedAt: now,
       };
       labelToConceptId.set(norm, prev.id);
+      if (incoming.status === 'flawed') explicitlyFlawedConceptIds.add(prev.id);
     } else {
       const id =
         incoming.id && !concepts.some((c) => c.id === incoming.id)
@@ -112,14 +175,42 @@ export function applyExtractionPatch(
         understanding: incoming.understanding.trim(),
         confidence: incoming.confidence,
         status: incoming.status,
-        sourceMessageIds: [sourceMessageId],
+        origin,
+        sourceMessageIds: sourceMessageId ? [sourceMessageId] : [],
         updatedAt: now,
       });
       labelToConceptId.set(norm, id);
+      if (incoming.status === 'flawed') explicitlyFlawedConceptIds.add(id);
     }
   }
 
   const removeRuleSet = new Set(patch.removeRuleIds);
+  const healedConceptIds = new Set<string>();
+  for (const r of brain.rules) {
+    if (removeRuleSet.has(r.id)) {
+      for (const cid of r.relatedConceptIds) healedConceptIds.add(cid);
+    }
+  }
+
+  // When a flawed rule is retracted/corrected (or replaced with solid concepts),
+  // clear stale `flawed` flags on concepts whose erroneous rule was removed.
+  const hasSolidCorrection =
+    removeRuleSet.size > 0 && patch.upsertConcepts.some((c) => c.status === 'solid');
+  for (let i = 0; i < concepts.length; i += 1) {
+    const c = concepts[i];
+    if (
+      c.status === 'flawed' &&
+      !explicitlyFlawedConceptIds.has(c.id) &&
+      (healedConceptIds.has(c.id) || hasSolidCorrection)
+    ) {
+      concepts[i] = {
+        ...c,
+        status: 'vague',
+        confidence: Math.max(c.confidence, 0.65),
+        updatedAt: now,
+      };
+    }
+  }
   const allKnownRuleIds = [...brain.rules.map((r) => r.id), ...patch.removeRuleIds];
   const rules: LearnedRule[] = brain.rules
     .filter((r) => !removeRuleSet.has(r.id))
@@ -148,8 +239,11 @@ export function applyExtractionPatch(
         ...prev,
         statement: incoming.statement.trim(),
         condition: incoming.condition.trim() || prev.condition,
+        origin: origin === 'taught' ? 'taught' : prev.origin,
         relatedConceptIds: dedupeStrings([...prev.relatedConceptIds, ...relatedConceptIds]),
-        sourceMessageIds: dedupeStrings([...prev.sourceMessageIds, sourceMessageId]),
+        sourceMessageIds: sourceMessageId
+          ? dedupeStrings([...prev.sourceMessageIds, sourceMessageId])
+          : prev.sourceMessageIds,
         updatedAt: now,
       };
     } else {
@@ -162,8 +256,9 @@ export function applyExtractionPatch(
         id,
         statement: incoming.statement.trim(),
         condition: incoming.condition.trim() || '未说明适用边界',
+        origin,
         relatedConceptIds,
-        sourceMessageIds: [sourceMessageId],
+        sourceMessageIds: sourceMessageId ? [sourceMessageId] : [],
         updatedAt: now,
       });
     }
@@ -175,6 +270,9 @@ export function applyExtractionPatch(
     resolved: g.resolved || resolveGapSet.has(g.id),
     relatedConceptIds: [...g.relatedConceptIds],
   }));
+
+  const MAX_OPEN_GAPS = 3;
+  let openGapCount = gaps.filter((g) => !g.resolved).length;
 
   for (const incoming of patch.upsertGaps) {
     const relatedConceptIds = dedupeStrings(
@@ -188,6 +286,7 @@ export function applyExtractionPatch(
         normalizeLabel(g.question) === normalizeLabel(incoming.question)
     );
     if (existingIndex >= 0) {
+      const wasResolved = gaps[existingIndex].resolved;
       gaps[existingIndex] = {
         ...gaps[existingIndex],
         question: incoming.question.trim(),
@@ -197,7 +296,8 @@ export function applyExtractionPatch(
         ]),
         resolved: false,
       };
-    } else {
+      if (wasResolved) openGapCount += 1;
+    } else if (openGapCount < MAX_OPEN_GAPS) {
       const id =
         incoming.id && !gaps.some((g) => g.id === incoming.id)
           ? incoming.id
@@ -208,15 +308,29 @@ export function applyExtractionPatch(
         relatedConceptIds,
         resolved: false,
       });
+      openGapCount += 1;
     }
   }
 
-  return {
+  const nextBrain: ApprenticeBrain = {
     ...brain,
     concepts,
     rules,
     gaps,
     version: brain.version + 1,
+  };
+
+  const graphScore = computeGraphMasteryScore(nextBrain);
+  const hasFlawed = concepts.some((c) => c.status === 'flawed');
+  const masteryScore = hasFlawed
+    ? graphScore
+    : brain.masteryScore > 65
+      ? brain.masteryScore
+      : graphScore;
+
+  return {
+    ...nextBrain,
+    masteryScore,
   };
 }
 
@@ -259,13 +373,25 @@ export function applyExamDiagnosis(
     return c;
   });
 
-  const masteryScore = Math.round(brain.masteryScore * 0.4 + diagnosis.score * 0.6);
-
-  return {
+  const provisional: ApprenticeBrain = {
     ...brain,
     concepts,
-    masteryScore,
     version: brain.version + 1,
+  };
+  const graphScore = computeGraphMasteryScore(provisional);
+  const basePassScore = Math.round(Math.max(graphScore, 60) * 0.25 + diagnosis.score * 0.75);
+  const masteryScore = diagnosis.isCorrect
+    ? Math.min(
+        100,
+        brain.masteryScore >= 70
+          ? Math.max(basePassScore, Math.round(brain.masteryScore * 0.5 + diagnosis.score * 0.5))
+          : basePassScore
+      )
+    : Math.min(40, Math.round(graphScore * 0.5 + diagnosis.score * 0.5));
+
+  return {
+    ...provisional,
+    masteryScore,
   };
 }
 
@@ -276,16 +402,19 @@ export function applyExamDiagnosis(
 export interface IsolatedExamBrainView {
   subject: string;
   apprenticeName: string;
+  studentLevel: StudentLevel;
   concepts: Array<{
     id: string;
     label: string;
     understanding: string;
     status: string;
+    origin?: NodeOrigin;
   }>;
   rules: Array<{
     id: string;
     statement: string;
     condition: string;
+    origin?: NodeOrigin;
     relatedConceptIds: string[];
   }>;
   unresolvedGaps: Array<{
@@ -298,16 +427,19 @@ export function serializeBrainForExam(brain: ApprenticeBrain): IsolatedExamBrain
   return {
     subject: brain.subject,
     apprenticeName: brain.apprenticeName,
+    studentLevel: brain.studentLevel ?? 'beginner',
     concepts: brain.concepts.map((c) => ({
       id: c.id,
       label: c.label,
       understanding: c.understanding,
       status: c.status,
+      origin: c.origin,
     })),
     rules: brain.rules.map((r) => ({
       id: r.id,
       statement: r.statement,
       condition: r.condition,
+      origin: r.origin,
       relatedConceptIds: r.relatedConceptIds,
     })),
     unresolvedGaps: brain.gaps

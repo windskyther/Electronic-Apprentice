@@ -57,7 +57,7 @@ async function main(): Promise<void> {
 
   // Round 1: Teach flawed rule
   const wrongTeaching = '物体必须一直受到力的推动才能保持运动，一旦没有外力推它，它就会自己慢慢停下来。';
-  console.log(`\n[第1轮 教课（含错误直觉）] 师父: ${wrongTeaching}`);
+  console.log(`\n[第1轮 教课（含错误直觉）] 老师: ${wrongTeaching}`);
   const teach1 = await engine.teach(brain, wrongTeaching);
   brain = teach1.brain;
   console.log(`[小悟回复 (${teach1.apprenticeReply.emotion})] ${teach1.apprenticeReply.reply}`);
@@ -70,7 +70,7 @@ async function main(): Promise<void> {
   console.log(`[小悟作答] ${exam1.answer.finalAnswer}`);
   console.log(`[考官判卷] isCorrect=${exam1.diagnosis.isCorrect}, score=${exam1.diagnosis.score}, verdict=${exam1.diagnosis.verdict}`);
   console.log(
-    '[错因溯源 -> 师父原话]',
+    '[错因溯源 -> 老师原话]',
     exam1.tracedOrigins.sourceMessages.map((m) => `${m.id}: "${m.content}"`)
   );
   console.log('[图谱节点状态]', brain.concepts.map((c) => `${c.id}:${c.label}=${c.status}`));
@@ -78,7 +78,7 @@ async function main(): Promise<void> {
   // Round 2: Teach correction
   const correction =
     '刚才我说错了，忘记考虑摩擦力了！实际上如果完全没有摩擦力和外力，物体会因为惯性一直保持匀速直线运动不会停下来。力是改变运动状态的原因，不是维持运动的原因。';
-  console.log(`\n[第2轮 补课纠偏] 师父: ${correction}`);
+  console.log(`\n[第2轮 补课纠偏] 老师: ${correction}`);
   const teach2 = await engine.teach(brain, correction);
   brain = teach2.brain;
   console.log(`[小悟回复 (${teach2.apprenticeReply.emotion})] ${teach2.apprenticeReply.reply}`);

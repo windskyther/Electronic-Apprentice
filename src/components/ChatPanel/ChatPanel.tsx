@@ -2,13 +2,14 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import {
   ArrowUp,
   ClipboardCheck,
+  CornerDownRight,
   Loader2,
   Network,
   Plus,
   RotateCcw,
   X,
 } from 'lucide-react';
-import type { ApprenticeEmotion, TeachingMessage } from '@core/index.js';
+import type { ApprenticeEmotion, KnowledgeGap, TeachingMessage } from '@core/index.js';
 import type { QuickPromptChip } from '../../presets/index.js';
 import {
   ApprenticeMark,
@@ -17,11 +18,12 @@ import {
 
 interface ChatPanelProps {
   sessionId: string;
-  subject: string;
   apprenticeName: string;
   emotion: ApprenticeEmotion;
   knowledgeStage: KnowledgeStage;
+  readyForExam?: boolean;
   messages: TeachingMessage[];
+  gaps: KnowledgeGap[];
   draftText: string;
   isTeaching: boolean;
   highlightedMessageId: string | null;
@@ -37,11 +39,12 @@ interface ChatPanelProps {
 
 export function ChatPanel({
   sessionId,
-  subject,
   apprenticeName,
   emotion,
   knowledgeStage,
+  readyForExam = false,
   messages,
+  gaps,
   draftText,
   isTeaching,
   highlightedMessageId,
@@ -102,6 +105,19 @@ export function ChatPanel({
     onSend(draftText);
   };
 
+  const handleQuickAnswer = (question: string) => {
+    const prefix = `关于「${question}」：`;
+    onDraftChange(prefix);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(prefix.length, prefix.length);
+    });
+  };
+
+  const gapById = new Map(gaps.map((g) => [g.id, g]));
+
   const renderFloatingComposer = (centered: boolean) => (
     <form
       onSubmit={handleSubmit}
@@ -139,7 +155,11 @@ export function ChatPanel({
           <button
             type="button"
             onClick={onGoToExam}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-3 text-xs font-medium text-[#3f3a36] transition-all duration-200 hover:border-[#1c1917] hover:text-[#1c1917] active:scale-[0.97] cursor-pointer"
+            className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-all duration-200 active:scale-[0.97] cursor-pointer ${
+              !centered && readyForExam
+                ? 'border-[#1c1917] bg-[#1c1917] text-white hover:bg-[#332e2b]'
+                : 'border-[#e7e0d9] bg-white text-[#3f3a36] hover:border-[#1c1917] hover:text-[#1c1917]'
+            }`}
           >
             <ClipboardCheck className="h-3.5 w-3.5" />
             闭卷检验
@@ -178,12 +198,9 @@ export function ChatPanel({
             <div className="mb-3 animate-ea-float">
               <ApprenticeMark emotion={emotion} stage={knowledgeStage} size={52} />
             </div>
-            <h2 className="text-center text-2xl font-semibold tracking-tight text-[#1c1917]">
-              你好师父，今天想教「{apprenticeName}」什么？
+            <h2 className="mb-7 text-center text-2xl font-semibold tracking-tight text-[#1c1917]">
+              老师，今天想教「{apprenticeName}」什么？
             </h2>
-            <p className="mt-1.5 mb-7 text-center text-xs text-[#78716c]">
-              当前课题：{subject} · {apprenticeName}现在大脑一片空白，只记你教给它的内容
-            </p>
           </div>
 
           <div className="animate-ea-fade-up flex w-full justify-center" style={{ animationDelay: '60ms' }}>
@@ -213,14 +230,10 @@ export function ChatPanel({
               onClick={onGoToExam}
               className="rounded-xl border border-[#e7e0d9] bg-white/95 px-3.5 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:-translate-y-[1px] hover:border-[#cfc6bd] hover:bg-white active:scale-[0.98] cursor-pointer"
             >
-              先去考场测试“空白大脑”
+              直接去考场
             </button>
           </div>
         </div>
-
-        <p className="animate-ea-fade-in mt-6 text-center text-[11px] text-[#9b938b]">
-          电子徒弟严格依据显式脑内图谱推理 · 数据仅存本机 IndexedDB
-        </p>
       </div>
     );
   }
@@ -251,9 +264,10 @@ export function ChatPanel({
 
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-5 py-6">
         <div className="mx-auto max-w-[720px] space-y-7">
-          {messages.map((msg) => {
+          {messages.map((msg, idx) => {
             const isStudent = msg.role === 'student';
             const isHighlighted = highlightedMessageId === msg.id;
+            const isLatestApprentice = !isStudent && idx === messages.length - 1;
 
             if (isStudent) {
               return (
@@ -295,6 +309,14 @@ export function ChatPanel({
               );
             }
 
+            const messageOpenGaps: KnowledgeGap[] = !isLatestApprentice
+              ? []
+              : msg.gapIds !== undefined
+                ? msg.gapIds
+                    .map((id) => gapById.get(id))
+                    .filter((g): g is KnowledgeGap => Boolean(g && !g.resolved))
+                : gaps.filter((g) => !g.resolved).slice(-1);
+
             return (
               <div
                 key={msg.id}
@@ -311,26 +333,23 @@ export function ChatPanel({
                 <div className="pl-8 text-[15px] leading-[1.75] text-[#292524]">
                   <p className="whitespace-pre-wrap">{msg.content}</p>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-[#78716c]">
-                    <button
-                      type="button"
-                      onClick={onGoToExam}
-                      className="inline-flex items-center gap-1 transition-colors duration-200 hover:text-[#1c1917] cursor-pointer"
-                    >
-                      <ClipboardCheck className="h-3.5 w-3.5" />
-                      派去考场检验
-                    </button>
-                    {!brainPanelOpen && (
-                      <button
-                        type="button"
-                        onClick={onToggleBrainPanel}
-                        className="inline-flex items-center gap-1 transition-colors duration-200 hover:text-[#1c1917] cursor-pointer"
-                      >
-                        <Network className="h-3.5 w-3.5" />
-                        查看脑内图谱
-                      </button>
-                    )}
-                  </div>
+                  {messageOpenGaps.length > 0 && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      {messageOpenGaps.map((gap) => (
+                        <button
+                          key={gap.id}
+                          type="button"
+                          disabled={isTeaching}
+                          onClick={() => handleQuickAnswer(gap.question)}
+                          title={gap.question}
+                          className="group inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#e7e0d9] bg-white px-3 py-1.5 text-left text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:-translate-y-[1px] hover:border-[#1c1917] hover:text-[#1c1917] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                        >
+                          <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[#9b938b] transition-colors group-hover:text-[#1c1917]" />
+                          <span className="truncate">解答：{gap.question}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             );

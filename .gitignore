@@ -10,6 +10,7 @@ node_modules/
 dist/
 dist-ssr/
 src-tauri/target/
+src-tauri/gen/schemas/
 
 # Eval generated reports (optional local runs)
 eval/reports/*.json

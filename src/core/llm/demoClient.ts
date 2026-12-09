@@ -46,10 +46,13 @@ export class DemoSimulatorClient implements LLMClient {
     const sys = messages[0]?.content ?? '';
     const user = messages[1]?.content ?? '';
 
+    if (sys.includes('前置知识初始化器')) {
+      return schema.parse(this.simulateFoundationSeed(user));
+    }
     if (sys.includes('大脑记录官')) {
       return schema.parse(this.simulateExtractor(user));
     }
-    if (sys.includes('正在向你的师父')) {
+    if (sys.includes('正在跟老师学')) {
       return schema.parse(this.simulateTeachReply(user));
     }
     if (sys.includes('封闭世界逻辑执行器')) {
@@ -61,9 +64,75 @@ export class DemoSimulatorClient implements LLMClient {
     return schema.parse(this.simulateExaminer(user));
   }
 
+  private simulateFoundationSeed(userContent: string): BrainExtractionPatch {
+    const subject = extractUserBlock(userContent, '学科课题：', '\n学生初始等级') || '本课题';
+    const isAdvanced = userContent.includes('进阶');
+    if (isAdvanced) {
+      return {
+        upsertConcepts: [
+          {
+            label: `${subject.slice(0, 8)}核心定义`,
+            understanding: '已了解该主题的基本术语与常规定义',
+            confidence: 0.88,
+            status: 'solid',
+          },
+          {
+            label: '常规应用前提',
+            understanding: '掌握标准教科书情境下的基础推导框架',
+            confidence: 0.85,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '在标准常规条件下，可以直接套用该主题的基本定义进行分析',
+            condition: '常规标准前提',
+            relatedConceptLabels: [`${subject.slice(0, 8)}核心定义`, '常规应用前提'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [
+          {
+            question: '这个规律在极端边界或反直觉场景下什么时候会失效？',
+            relatedConceptLabels: ['常规应用前提'],
+          },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '演示模式：进阶前置知识',
+      };
+    }
+
+    return {
+      upsertConcepts: [
+        {
+          label: `${subject.slice(0, 8)}基础常识`,
+          understanding: '了解入门名词，但还不清楚背后的核心机制',
+          confidence: 0.8,
+          status: 'solid',
+        },
+      ],
+      upsertRules: [
+        {
+          statement: '已认识本课题涉及的基础名词，准备学习核心因果规律',
+          condition: '入门前置',
+          relatedConceptLabels: [`${subject.slice(0, 8)}基础常识`],
+        },
+      ],
+      removeRuleIds: [],
+      upsertGaps: [
+        {
+          question: '这里面最核心的原理和适用边界是什么？',
+          relatedConceptLabels: [`${subject.slice(0, 8)}基础常识`],
+        },
+      ],
+      resolveGapIds: [],
+      extractionNotes: '演示模式：初阶前置知识',
+    };
+  }
+
   private simulateExtractor(userContent: string): BrainExtractionPatch {
     const brain = tryParseEmbeddedBrain(userContent);
-    const teaching = extractUserBlock(userContent, '学生（师父）刚刚讲的内容：\n"""', '"""');
+    const teaching = extractUserBlock(userContent, '老师刚刚讲的内容：\n"""', '"""');
     const existingRuleIds = brain?.rules.map((r) => r.id) ?? [];
 
     // 1. Physics: Newton's 1st Law
@@ -256,7 +325,7 @@ export class DemoSimulatorClient implements LLMClient {
       removeRuleIds: [],
       upsertGaps: [
         {
-          question: `师父，“${label}”在极端或反例情况下也一定成立吗？适用条件是什么？`,
+          question: `“${label}”在极端或反例情况下也一定成立吗？适用条件是什么？`,
           relatedConceptLabels: [label],
         },
       ],
@@ -272,22 +341,25 @@ export class DemoSimulatorClient implements LLMClient {
 
     if (openGap && latestRule) {
       return {
-        reply: `师父，我照你说的记在小本本上了：「${latestRule.statement}」。不过我有点犯嘀咕——${openGap.question}`,
+        reply: `诶，听起来挺顺的！照这个想法推下去的话——${openGap.question}`,
         emotion: 'confused',
         focusedGapId: openGap.id,
+        readyForExam: false,
       };
     }
     if (latestRule) {
       return {
-        reply: `原来如此！我把脑子里旧的误解删掉了，重新记成了：「${latestRule.statement}」（适用条件：${latestRule.condition}）。师父，要不再派我去考场检验一下？`,
+        reply: `哦——原来关键卡在「${latestRule.condition}」这儿！怪不得前面老觉得哪里怪怪的。我觉得这部分差不多吃透了，老师要不直接出题考考我？`,
         emotion: 'aha',
         focusedGapId: null,
+        readyForExam: true,
       };
     }
     return {
-      reply: '师父我准备好记笔记啦，你可以先用自己的话给我讲讲核心概念！',
+      reply: '嗯嗯我在听呢老师，你可以直接拿个例子给我讲讲！',
       emotion: 'curious',
       focusedGapId: null,
+      readyForExam: false,
     };
   }
 
@@ -296,9 +368,9 @@ export class DemoSimulatorClient implements LLMClient {
     if (!brain || (brain.rules.length === 0 && brain.concepts.length === 0)) {
       return {
         canAnswer: false,
-        missingKnowledge: '大脑还是空的，师父还没有教过这道题涉及的任何概念和规则',
+        missingKnowledge: '大脑还是空的，老师还没有教过这道题涉及的任何概念和规则',
         thoughtSteps: [],
-        finalAnswer: '师父，这块内容你还什么都没教过我呢，我现在脑子里空空的，做不出来这道题！',
+        finalAnswer: '老师，这块内容还没教过我呢，我现在脑子里空空的，真做不出来。',
         confidence: 0,
         emotion: 'stuck',
       };
@@ -316,13 +388,13 @@ export class DemoSimulatorClient implements LLMClient {
         missingKnowledge: null,
         thoughtSteps: [
           {
-            step: `题目里冰壶推出去后不再施力，我查了师父教的规则 ${rule.id}：${rule.statement}`,
+            step: `题目里冰壶推出去后不再施力，我按老师教的规则 ${rule.id}：${rule.statement}`,
             usedRuleIds,
             usedConceptIds,
             isGuess: false,
           },
         ],
-        finalAnswer: '冰壶脱手后不再受力推动，按照师父教的规律，它会自己慢慢减速并最终停下来！',
+        finalAnswer: '冰壶脱手后不再受力推动，按老师讲的规律，它会自己慢慢减速并最终停下来。',
         confidence: 0.88,
         emotion: 'confident',
       };
@@ -352,13 +424,13 @@ export class DemoSimulatorClient implements LLMClient {
         missingKnowledge: null,
         thoughtSteps: [
           {
-            step: `根据师父教的规则 ${rule.id}，只要函数调用自己就会自动算出结果，不需要别的判断`,
+            step: `根据老师教的规则 ${rule.id}，只要函数调用自己就会自动算出结果，不需要别的判断`,
             usedRuleIds,
             usedConceptIds,
             isGuess: false,
           },
         ],
-        finalAnswer: '没问题呀！按师父教的，只要写了调用自身，fact(5) 就会自动一层层算出 120 并返回结果！',
+        finalAnswer: '没问题呀，只要写了调用自身，fact(5) 就会自动一层层算出 120 并返回结果！',
         confidence: 0.85,
         emotion: 'confident',
       };
@@ -423,13 +495,13 @@ export class DemoSimulatorClient implements LLMClient {
       missingKnowledge: null,
       thoughtSteps: [
         {
-          step: `按师父教的规则 ${rule?.id ?? 'r1'}（${rule?.statement ?? concept?.understanding}）直接套用推理`,
+          step: `按老师教的规则 ${rule?.id ?? 'r1'}（${rule?.statement ?? concept?.understanding}）直接套用推理`,
           usedRuleIds,
           usedConceptIds,
           isGuess: false,
         },
       ],
-      finalAnswer: `按师父刚才教给我的理解来推：${rule?.statement ?? concept?.understanding}。（当前为免 Key 离线演示模式，接入真实模型后可对任意自定义学科进行深度推理）`,
+      finalAnswer: `按刚才学的理解来推：${rule?.statement ?? concept?.understanding}。`,
       confidence: 0.7,
       emotion: 'unsure',
     };
@@ -439,7 +511,7 @@ export class DemoSimulatorClient implements LLMClient {
     const brain = tryParseEmbeddedBrain(userContent);
     const ruleIds = brain?.rules.map((r) => r.id) ?? [];
     const conceptIds = brain?.concepts.map((c) => c.id) ?? [];
-    const apprenticeBlock = extractUserBlock(userContent, '徒弟的考场作答：', '请输出判卷与错因溯源 JSON');
+    const apprenticeBlock = extractUserBlock(userContent, '学生的考场作答：', '请输出判卷与错因溯源 JSON');
 
     const passed =
       apprenticeBlock.includes('匀速直线运动永不停止') ||
@@ -450,11 +522,11 @@ export class DemoSimulatorClient implements LLMClient {
       return {
         isCorrect: false,
         score: 0,
-        verdict: '未作答：徒弟大脑中尚无本题所需的知识点。',
-        misconceptionSummary: '徒弟尚未学过该概念，因此如实交了白卷（零知识泄露）。',
+        verdict: '未作答：学生大脑中尚无本题所需的知识点。',
+        misconceptionSummary: '学生尚未学过该概念，因此如实交了白卷（零知识泄露）。',
         blamedRuleIds: [],
         blamedConceptIds: [],
-        suggestedTeachingHint: '请先回到「师徒听课」页面，用自己的话把核心概念和适用边界教给小悟！',
+        suggestedTeachingHint: '请先回到课堂，用自己的话把核心概念和适用边界讲给小悟。',
       };
     }
 
@@ -462,28 +534,28 @@ export class DemoSimulatorClient implements LLMClient {
       return {
         isCorrect: true,
         score: 96,
-        verdict: '通关！徒弟严格依据你教过的正确规则与边界条件作答成功。',
+        verdict: '通关！学生严格依据你教过的正确规则与边界条件作答成功。',
         misconceptionSummary: null,
         blamedRuleIds: [],
         blamedConceptIds: [],
-        suggestedTeachingHint: '讲得非常透彻！可以挑战下一道变式考题，或开启一个新的学科主题。',
+        suggestedTeachingHint: '讲得非常透彻，可以挑战下一道变式考题。',
       };
     }
 
     return {
       isCorrect: false,
       score: 15,
-      verdict: '答错了！徒弟忠实执行了你之前讲偏或漏掉边界条件的规则。',
-      misconceptionSummary: '徒弟在脑中记下了缺少关键前提（或与科学事实相反）的规律，导致考场按字面套用翻车。',
+      verdict: '答错了！学生忠实执行了你之前讲偏或漏掉边界条件的规则。',
+      misconceptionSummary: '学生在脑中记下了缺少关键前提（或与科学事实相反）的规律，导致考场按字面套用翻车。',
       blamedRuleIds: ruleIds.slice(-1),
       blamedConceptIds: conceptIds.slice(-1),
       suggestedTeachingHint:
-        '请点击上方溯源卡片回到你讲错/讲漏的那句话，明确指出适用边界或纠正核心因果，再重新考小悟一次！',
+        '点击溯源原话卡片回到课堂，补充适用边界或纠正核心因果后再重考。',
     };
   }
 
   private simulateQuestionGen(userContent: string) {
-    const subject = extractUserBlock(userContent, '学科主题：', '\n学生提供的教材');
+    const subject = extractUserBlock(userContent, '学科主题：', '\n老师提供的教材');
     return {
       questions: [
         {

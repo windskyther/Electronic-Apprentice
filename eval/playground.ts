@@ -58,7 +58,7 @@ async function main(): Promise<void> {
   console.log('输入讲解内容教导「小悟」；输入 /brain 查看大脑 JSON；输入 /exam 发起小测；输入 /quit 退出。\n');
 
   while (true) {
-    const line = (await rl.question('师父 > ')).trim();
+    const line = (await rl.question('老师 > ')).trim();
     if (!line) continue;
     if (line === '/quit') break;
 
@@ -76,7 +76,7 @@ async function main(): Promise<void> {
       console.log(`[考官判卷 | ${res.diagnosis.score}分] ${res.diagnosis.verdict}`);
       if (res.tracedOrigins.sourceMessages.length > 0) {
         console.log(
-          '[错因溯源 -> 师父原话]',
+          '[错因溯源 -> 老师原话]',
           res.tracedOrigins.sourceMessages.map((m) => `${m.id}: "${m.content}"`)
         );
       }

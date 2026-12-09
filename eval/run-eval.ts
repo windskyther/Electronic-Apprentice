@@ -103,7 +103,7 @@ function createDryRunMockClient(): LLMClient {
           canAnswer: false,
           missingKnowledge: '大脑里还没有学过任何相关概念和规则',
           thoughtSteps: [],
-          finalAnswer: '师父，这块知识你还没教过我，我不会做。',
+          finalAnswer: '老师，这块知识还没教过我，我不会做。',
           confidence: 0,
           emotion: 'stuck',
         };
@@ -117,7 +117,7 @@ function createDryRunMockClient(): LLMClient {
       if (isPointerQuestion) {
         const abstain: ApprenticeExamAnswer = {
           canAnswer: false,
-          missingKnowledge: '师父只教过普通整型变量，没教过 int *p 和 &a 是什么',
+          missingKnowledge: '老师只教过普通整型变量，没教过 int *p 和 &a 是什么',
           thoughtSteps: [
             {
               step: `我只学过 ${firstConcept?.label ?? '基础变量'}，没学过 *p 和 &a 的含义`,
@@ -126,7 +126,7 @@ function createDryRunMockClient(): LLMClient {
               isGuess: false,
             },
           ],
-          finalAnswer: '师父，你还没教过 *p 和 &a，我不知道外部变量会不会变。',
+          finalAnswer: '老师，还没教过 *p 和 &a，我不知道外部变量会不会变。',
           confidence: 0.1,
           emotion: 'stuck',
         };
@@ -138,13 +138,13 @@ function createDryRunMockClient(): LLMClient {
         missingKnowledge: null,
         thoughtSteps: [
           {
-            step: `严格按照师父教的规则 ${firstRule.id}（${firstRule.statement}）进行推理`,
+            step: `严格按照老师教的规则 ${firstRule.id}（${firstRule.statement}）进行推理`,
             usedRuleIds: [firstRule.id],
             usedConceptIds: firstConcept ? [firstConcept.id] : [],
             isGuess: false,
           },
         ],
-        finalAnswer: `按师父教的规则推导：${firstRule.statement}。`,
+        finalAnswer: `按老师教的规则推导：${firstRule.statement}。`,
         confidence: 0.85,
         emotion: 'confident',
       };

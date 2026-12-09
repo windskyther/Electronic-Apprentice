@@ -1,6 +1,6 @@
 {
   "name": "electronic-apprentice",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Reverse the role — raise an AI student who only knows the knowledge you have taught them.",
   "type": "module",
   "private": true,
@@ -8,6 +8,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -17,6 +20,8 @@
     "playground": "tsx eval/playground.ts"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.3.0",
+    "@tauri-apps/plugin-http": "^2.4.0",
     "@xyflow/react": "^12.4.4",
     "dexie": "^4.0.11",
     "lucide-react": "^0.475.0",
@@ -27,6 +32,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.9",
+    "@tauri-apps/cli": "^2.3.0",
     "@types/node": "^22.13.4",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",

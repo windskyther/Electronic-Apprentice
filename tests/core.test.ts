@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import {
   ApprenticeEngine,
+  ApprenticeExamAnswerSchema,
+  BrainExtractionPatchSchema,
   DemoSimulatorClient,
+  OpenAICompatibleClient,
   appendMessage,
   applyExtractionPatch,
+  buildApprenticeTeachMessages,
   createEmptyBrain,
   extractJsonObject,
+  resolveCompletionsUrl,
   serializeBrainForExam,
   traceRuleOrigins,
   verifyExamGroundedness,
@@ -97,6 +102,31 @@ describe('ApprenticeBrain reducer & traceability', () => {
     expect(brain.rules.map((r) => r.id)).toEqual(['r2']);
     expect(brain.gaps[0].resolved).toBe(true);
     expect(brain.concepts[0].sourceMessageIds).toEqual(['m1', 'm2']);
+
+    // Convergence guard: open gaps are capped at 3 and teach prompt switches to wrap-up when all resolved
+    const wrapUpMsgs = buildApprenticeTeachMessages(serializeBrainForExam(brain), '明白了吗？');
+    expect(wrapUpMsgs[0].content).toContain('停止发问并主动邀考');
+
+    const floodBrain = applyExtractionPatch(
+      brain,
+      {
+        upsertConcepts: [],
+        upsertRules: [],
+        removeRuleIds: [],
+        upsertGaps: [
+          { question: '问题1', relatedConceptLabels: [] },
+          { question: '问题2', relatedConceptLabels: [] },
+          { question: '问题3', relatedConceptLabels: [] },
+          { question: '问题4', relatedConceptLabels: [] },
+          { question: '问题5', relatedConceptLabels: [] },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '',
+      },
+      'm3',
+      3000
+    );
+    expect(floodBrain.gaps.filter((g) => !g.resolved)).toHaveLength(3);
   });
 });
 
@@ -151,10 +181,107 @@ describe('Grounded CoT anti-leakage verifier', () => {
   });
 });
 
-describe('extractJsonObject', () => {
-  it('parses fenced and noisy LLM JSON outputs', () => {
-    expect(extractJsonObject('```json\n{"a": 1}\n```')).toEqual({ a: 1 });
-    expect(extractJsonObject('好的，结果如下：{"ok": true} 完毕')).toEqual({ ok: true });
+describe('extractJsonObject & self-hosted LLM compatibility', () => {
+  it('parses fenced, noisy, <think>-prefixed, and trailing-comma LLM JSON outputs', () => {
+    expect(extractJsonObject('```json\n{"a": 1,}\n```')).toEqual({ a: 1 });
+    expect(extractJsonObject('好的，结果如下：{"ok": true} 完毕，附注：{非JSON}')).toEqual({ ok: true });
+    expect(
+      extractJsonObject(
+        '<think>先分析集合 {x | x > 0}，打算返回 {"draft": 1}</think>\n```json\n{"reply": "第一行\n第二行", "emotion": "curious",}\n```'
+      )
+    ).toEqual({ reply: '第一行\n第二行', emotion: 'curious' });
+  });
+
+  it('normalizes both base URLs and full /chat/completions endpoints', () => {
+    expect(resolveCompletionsUrl('http://10.10.1.5:8000/v1/')).toBe(
+      'http://10.10.1.5:8000/v1/chat/completions'
+    );
+    expect(resolveCompletionsUrl('https://llm.univ.edu.cn/v1/chat/completions')).toBe(
+      'https://llm.univ.edu.cn/v1/chat/completions'
+    );
+  });
+
+  it('tolerates null arrays, percentage confidence, single-string IDs, and Chinese enums in LLM patches', () => {
+    const patch = BrainExtractionPatchSchema.parse({
+      upsertConcepts: [
+        {
+          id: null,
+          label: '惯性',
+          understanding: '保持原状态',
+          confidence: 85,
+          status: '扎实',
+        },
+      ],
+      upsertRules: [
+        {
+          statement: '不受力保持匀速',
+          condition: null,
+          relatedConceptLabels: '惯性',
+        },
+      ],
+      removeRuleIds: null,
+      upsertGaps: null,
+      resolveGapIds: null,
+      extractionNotes: null,
+    });
+
+    expect(patch.upsertConcepts[0].confidence).toBe(0.85);
+    expect(patch.upsertConcepts[0].status).toBe('solid');
+    expect(patch.upsertRules[0].relatedConceptLabels).toEqual(['惯性']);
+    expect(patch.removeRuleIds).toEqual([]);
+
+    const exam = ApprenticeExamAnswerSchema.parse({
+      canAnswer: 'true',
+      missingKnowledge: '',
+      thoughtSteps: [
+        {
+          step: '引用规则',
+          usedRuleIds: 'r1',
+          usedConceptIds: null,
+          isGuess: 'false',
+        },
+      ],
+      finalAnswer: '会停下',
+      confidence: '90%',
+      emotion: '自信',
+    });
+
+    expect(exam.canAnswer).toBe(true);
+    expect(exam.thoughtSteps[0].usedRuleIds).toEqual(['r1']);
+    expect(exam.confidence).toBe(0.9);
+    expect(exam.emotion).toBe('confident');
+  });
+
+  it('falls back cleanly on vLLM 422 response_format rejection and SSE stream responses', async () => {
+    let calls = 0;
+    const mockFetch: typeof fetch = async (_url, init) => {
+      calls += 1;
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      if (calls === 1 && body.response_format) {
+        return new Response('{"detail":"response_format not supported"}', { status: 422 });
+      }
+      const ssePayload = [
+        'data: {"choices":[{"delta":{"content":"<think>思考 {a}</think>{\\"canAnswer\\": true, "}}]}',
+        'data: {"choices":[{"delta":{"content":"\\"finalAnswer\\": \\"302\\", \\"thoughtSteps\\": []}"}}]}',
+        'data: [DONE]',
+      ].join('\n');
+      return new Response(ssePayload, { status: 200 });
+    };
+
+    const client = new OpenAICompatibleClient({
+      baseUrl: 'http://10.0.0.8:8000/v1/chat/completions',
+      apiKey: 'campus-key',
+      model: 'DeepSeek-R1-Distill-Qwen-32B',
+      fetchImpl: mockFetch,
+    });
+
+    const ans = await client.completeJson(
+      [{ role: 'user', content: 'test' }],
+      ApprenticeExamAnswerSchema
+    );
+    expect(calls).toBe(2);
+    expect(ans.canAnswer).toBe(true);
+    expect(ans.finalAnswer).toBe('302');
   });
 });
 
@@ -184,9 +311,9 @@ describe('ApprenticeEngine two-layer defense & retry flow', () => {
           });
         }
 
-        if (sys.includes('正在向你的师父')) {
+        if (sys.includes('正在跟老师学')) {
           return schema.parse({
-            reply: '明白啦师父，我记住了 302 是永久重定向！',
+            reply: '哦哦，那以后永久换域名就直接用 302 对吧？',
             emotion: 'taking_notes',
             focusedGapId: null,
           });
@@ -212,7 +339,7 @@ describe('ApprenticeEngine two-layer defense & retry flow', () => {
             canAnswer: true,
             missingKnowledge: null,
             thoughtSteps: [
-              { step: '按师父教的 r1，永久重定向选 302', usedRuleIds: ['r1'], usedConceptIds: ['c1'], isGuess: false },
+              { step: '按老师教的 r1，永久重定向选 302', usedRuleIds: ['r1'], usedConceptIds: ['c1'], isGuess: false },
             ],
             finalAnswer: '应该返回 302',
             confidence: 0.9,
@@ -285,25 +412,40 @@ describe('ApprenticeEngine two-layer defense & retry flow', () => {
     expect(blankExam.answer.canAnswer).toBe(false);
     expect(blankExam.groundedness.isGrounded).toBe(true);
 
-    // 2. Teach flawed intuition -> faithfully fails & traces back to m1
+    // 2. Teach flawed intuition -> mastery rises from teaching, then drops on failed exam
     const teach1 = await engine.teach(brain, '物体不受力就会自己慢慢停下来。');
     brain = teach1.brain;
+    expect(teach1.apprenticeMessage.gapIds?.length).toBeGreaterThan(0);
+    expect(brain.masteryScore).toBeGreaterThan(0);
+    expect(brain.masteryScore).toBeLessThanOrEqual(65);
     const exam1 = await engine.takeExam(brain, q);
     brain = exam1.brain;
     expect(exam1.diagnosis.isCorrect).toBe(false);
+    expect(brain.masteryScore).toBeLessThanOrEqual(40);
     expect(exam1.groundedness.isGrounded).toBe(true);
     expect(exam1.tracedOrigins.sourceMessages.map((m) => m.id)).toEqual(['m1']);
     expect(brain.concepts[0].status).toBe('flawed');
 
-    // 3. Teach correction -> re-exam passes & concept becomes solid
+    // 3. Teach correction -> re-exam passes & mastery climbs above 80%
     const teach2 = await engine.teach(brain, '错了！无摩擦不受力时会因惯性保持匀速直线运动不会停下来。');
     brain = teach2.brain;
+    expect(brain.masteryScore).toBeGreaterThan(35);
     const exam2 = await engine.takeExam(brain, q);
     expect(exam2.diagnosis.isCorrect).toBe(true);
+    expect(exam2.brain.masteryScore).toBeGreaterThanOrEqual(80);
     expect(exam2.brain.concepts.some((c) => c.status === 'solid')).toBe(true);
 
     // 4. Custom study notes question generation works offline
     const generated = await engine.generateQuestions('概率论', '贝叶斯定理用于根据新证据更新先验概率。', 2);
     expect(generated.length).toBeGreaterThanOrEqual(2);
+
+    // 5. 3-tier student foundation seeding marks nodes as foundation without breaking exam groundedness
+    const advBrain = createEmptyBrain('概率论 · 贝叶斯定理', '小悟', 'adv_1', 'advanced');
+    const seeded = await engine.seedFoundation(advBrain, 'advanced', '贝叶斯定理');
+    expect(seeded.studentLevel).toBe('advanced');
+    expect(seeded.masteryScore).toBe(30);
+    expect(seeded.concepts.length).toBeGreaterThanOrEqual(2);
+    expect(seeded.concepts.every((c) => c.origin === 'foundation')).toBe(true);
+    expect(seeded.concepts.every((c) => c.sourceMessageIds.length === 0)).toBe(true);
   });
 });

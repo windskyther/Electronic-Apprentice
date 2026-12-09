@@ -24,48 +24,286 @@ export interface LLMClient {
 }
 
 /**
- * Extracts a JSON object from raw LLM output, tolerating markdown fences or stray text.
+ * Resolves the exact `/chat/completions` URL while tolerating users pasting either
+ * a base URL (`https://host/v1`) or the full completions endpoint (`https://host/v1/chat/completions`).
  */
-export function extractJsonObject(raw: string): unknown {
-  const trimmed = raw.trim();
-
-  // 1. Direct parse
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    // continue
+export function resolveCompletionsUrl(rawBaseUrl: string): string {
+  const cleaned = rawBaseUrl.trim().replace(/\/+$/, '');
+  if (/\/chat\/completions$/i.test(cleaned)) {
+    return cleaned;
   }
+  return `${cleaned}/chat/completions`;
+}
 
-  // 2. Fenced code block ```json ... ```
-  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  if (fenceMatch?.[1]) {
-    try {
-      return JSON.parse(fenceMatch[1].trim());
-    } catch {
-      // continue
+/**
+ * Strips `<think>...</think>` / `<reasoning>...</reasoning>` blocks emitted by reasoning models
+ * (DeepSeek-R1, Qwen3, QwQ, etc.) so braces inside chain-of-thought never break JSON extraction.
+ */
+export function stripReasoningTags(raw: string): string {
+  let cleaned = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, '')
+    .replace(/<thought>[\s\S]*?<\/thought>/gi, '');
+
+  // Handle truncated/unclosed leading <think> block if JSON appears after </think> or at the end
+  if (/<think>/i.test(cleaned) && !/<\/think>/i.test(cleaned)) {
+    const withoutTag = cleaned.replace(/<think>/gi, '');
+    cleaned = withoutTag;
+  }
+  return cleaned.trim();
+}
+
+/**
+ * Light JSON sanitizer for common open-source LLM formatting slips:
+ * - removes trailing commas before `}` or `]`
+ * - escapes literal newlines inside double-quoted strings
+ */
+function repairJsonString(candidate: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < candidate.length; i++) {
+    const ch = candidate[i];
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+      } else if (ch === '\\') {
+        out += ch;
+        escaped = true;
+      } else if (ch === '"') {
+        out += ch;
+        inString = false;
+      } else if (ch === '\n') {
+        out += '\\n';
+      } else if (ch === '\r') {
+        // skip raw CR inside JSON strings
+      } else if (ch === '\t') {
+        out += '\\t';
+      } else {
+        out += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inString = true;
+      }
+      out += ch;
     }
   }
 
-  // 3. First outermost { ... } slice
-  const firstBrace = trimmed.indexOf('{');
-  const lastBrace = trimmed.lastIndexOf('}');
-  if (firstBrace !== -1 && lastBrace > firstBrace) {
-    const candidate = trimmed.slice(firstBrace, lastBrace + 1);
-    return JSON.parse(candidate);
+  // Strip // line comments outside strings? Keep simple & safe: strip trailing commas before } or ]
+  return out.replace(/,\s*([}\]])/g, '$1').trim();
+}
+
+function tryParseJson(candidate: string): { ok: true; value: unknown } | { ok: false } {
+  const trimmed = candidate.trim();
+  if (!trimmed) return { ok: false };
+  try {
+    return { ok: true, value: JSON.parse(trimmed) };
+  } catch {
+    try {
+      return { ok: true, value: JSON.parse(repairJsonString(trimmed)) };
+    } catch {
+      return { ok: false };
+    }
+  }
+}
+
+/**
+ * Scans balanced top-level `{ ... }` JSON object substrings while respecting string quotes & escapes.
+ */
+function scanBalancedJsonObjects(text: string): string[] {
+  const results: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (ch === '{') {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && start !== -1) {
+          results.push(text.slice(start, i + 1));
+          start = -1;
+        }
+      }
+    }
   }
 
-  throw new Error(`无法从模型响应中解析 JSON：${trimmed.slice(0, 200)}`);
+  return results;
+}
+
+/**
+ * Extracts a JSON object from raw LLM output.
+ * Tolerates:
+ * - `<think>...</think>` reasoning tags (DeepSeek-R1 / Qwen3 / QwQ)
+ * - markdown code fences (```json ... ```)
+ * - prose before/after JSON (even if prose contains extra `{}`)
+ * - trailing commas and raw newlines inside string literals
+ */
+export function extractJsonObject(raw: string): unknown {
+  const cleaned = stripReasoningTags(raw);
+
+  // 1. Direct parse on cleaned output
+  const direct = tryParseJson(cleaned);
+  if (direct.ok && typeof direct.value === 'object' && direct.value !== null) {
+    return direct.value;
+  }
+
+  // 2. All fenced code blocks (prefer last valid JSON block, since reasoning models put final JSON last)
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  const fencedCandidates: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = fenceRegex.exec(cleaned)) !== null) {
+    if (match[1]) fencedCandidates.push(match[1]);
+  }
+  for (let i = fencedCandidates.length - 1; i >= 0; i--) {
+    const parsed = tryParseJson(fencedCandidates[i]);
+    if (parsed.ok && typeof parsed.value === 'object' && parsed.value !== null) {
+      return parsed.value;
+    }
+  }
+
+  // 3. Balanced top-level `{ ... }` objects in cleaned text (prefer last valid object)
+  const balanced = scanBalancedJsonObjects(cleaned);
+  for (let i = balanced.length - 1; i >= 0; i--) {
+    const parsed = tryParseJson(balanced[i]);
+    if (parsed.ok && typeof parsed.value === 'object' && parsed.value !== null) {
+      return parsed.value;
+    }
+  }
+
+  // 4. Fallback: scan original raw text in case the model placed JSON inside <think>
+  if (cleaned !== raw.trim()) {
+    const rawBalanced = scanBalancedJsonObjects(raw);
+    for (let i = rawBalanced.length - 1; i >= 0; i--) {
+      const parsed = tryParseJson(rawBalanced[i]);
+      if (parsed.ok && typeof parsed.value === 'object' && parsed.value !== null) {
+        return parsed.value;
+      }
+    }
+  }
+
+  throw new Error(`无法从模型响应中解析 JSON：${cleaned.slice(0, 220)}`);
 }
 
 interface ChatCompletionResponse {
   choices?: Array<{
     message?: {
-      content?: string | null;
+      content?: string | Array<{ type?: string; text?: string }> | null;
+      reasoning_content?: string | null;
     };
+    delta?: {
+      content?: string | null;
+      reasoning_content?: string | null;
+    };
+    text?: string | null;
   }>;
   error?: {
     message?: string;
+    code?: string | number;
   };
+  message?: string;
+}
+
+/**
+ * Reassembles text if a self-hosted proxy ignored `stream: false` and returned SSE `data: ...` lines.
+ */
+function parseSseFallback(rawText: string): string | null {
+  if (!/^\s*data:\s*/m.test(rawText)) return null;
+  let assembled = '';
+  let reasoningFallback = '';
+
+  for (const line of rawText.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === '[DONE]') continue;
+    try {
+      const chunk = JSON.parse(payload) as ChatCompletionResponse;
+      const choice = chunk.choices?.[0];
+      const deltaText =
+        choice?.delta?.content ??
+        (typeof choice?.message?.content === 'string' ? choice.message.content : null) ??
+        choice?.text;
+      if (deltaText) assembled += deltaText;
+      const r = choice?.delta?.reasoning_content ?? choice?.message?.reasoning_content;
+      if (r) reasoningFallback += r;
+    } catch {
+      // ignore malformed SSE heartbeat line
+    }
+  }
+
+  return (assembled || reasoningFallback).trim() || null;
+}
+
+function extractResponseContent(rawHttpBody: string): string {
+  // Handle proxies that force SSE streaming
+  const sseContent = parseSseFallback(rawHttpBody);
+  if (sseContent) return sseContent;
+
+  let parsed: ChatCompletionResponse;
+  try {
+    parsed = JSON.parse(rawHttpBody) as ChatCompletionResponse;
+  } catch {
+    if (/^\s*<!doctype|^\s*<html/i.test(rawHttpBody)) {
+      throw new Error(
+        '接口返回了 HTML 网页而非 JSON（请检查 Base URL 是否多填/漏填了 /v1，或校园网是否需要登录认证）'
+      );
+    }
+    throw new Error(`接口返回的不是合法 JSON：${rawHttpBody.slice(0, 220)}`);
+  }
+
+  // Some gateways return HTTP 200 with `{ error: { message } }`
+  if (parsed.error?.message) {
+    throw new Error(`模型接口报错：${parsed.error.message}`);
+  }
+
+  const choice = parsed.choices?.[0];
+  const rawContent = choice?.message?.content;
+
+  let content = '';
+  if (typeof rawContent === 'string') {
+    content = rawContent;
+  } else if (Array.isArray(rawContent)) {
+    content = rawContent
+      .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+      .join('\n');
+  } else if (typeof choice?.text === 'string') {
+    content = choice.text;
+  }
+
+  if (!content.trim() && choice?.message?.reasoning_content) {
+    content = choice.message.reasoning_content;
+  }
+
+  if (!content.trim()) {
+    throw new Error(`LLM 响应内容为空：${rawHttpBody.slice(0, 240)}`);
+  }
+
+  return content;
 }
 
 export class OpenAICompatibleClient implements LLMClient {
@@ -74,7 +312,7 @@ export class OpenAICompatibleClient implements LLMClient {
   constructor(config: LLMConfig) {
     this.config = {
       ...config,
-      baseUrl: config.baseUrl.replace(/\/+$/, ''),
+      baseUrl: config.baseUrl.trim(),
     };
   }
 
@@ -84,41 +322,44 @@ export class OpenAICompatibleClient implements LLMClient {
     useJsonMode: boolean
   ): Promise<string> {
     const fetchFn = this.config.fetchImpl ?? globalThis.fetch;
-    const url = `${this.config.baseUrl}/chat/completions`;
+    const url = resolveCompletionsUrl(this.config.baseUrl);
 
     const body: Record<string, unknown> = {
       model: this.config.model,
       messages,
       temperature,
+      stream: false,
     };
     if (useJsonMode) {
       body.response_format = { type: 'json_object' };
     }
 
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    const key = this.config.apiKey.trim();
+    if (key) {
+      headers.Authorization = `Bearer ${key}`;
+    } else {
+      headers.Authorization = 'Bearer ollama';
+    }
+
     const res = await fetchFn(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${this.config.apiKey || 'ollama'}`,
-      },
+      headers,
       body: JSON.stringify(body),
     });
 
     const text = await res.text();
     if (!res.ok) {
-      // Some OpenAI-compatible endpoints reject response_format; fallback cleanly once
-      if (useJsonMode && res.status === 400 && /response_format|json_object/i.test(text)) {
+      // Broad fallback: many vLLM / SGLang / university gateways reject `response_format` with 400/422/500
+      if (useJsonMode && (res.status === 400 || res.status === 422 || res.status === 500)) {
         return this.requestRaw(messages, temperature, false);
       }
       throw new Error(`LLM API 请求失败 (${res.status}): ${text.slice(0, 300)}`);
     }
 
-    const parsed = JSON.parse(text) as ChatCompletionResponse;
-    const content = parsed.choices?.[0]?.message?.content;
-    if (!content) {
-      throw new Error(`LLM 响应内容为空: ${text.slice(0, 200)}`);
-    }
-    return content;
+    return extractResponseContent(text);
   }
 
   async completeJson<T>(
@@ -127,31 +368,48 @@ export class OpenAICompatibleClient implements LLMClient {
     options: CompleteJsonOptions = {}
   ): Promise<T> {
     const temperature = options.temperature ?? this.config.temperature ?? 0.2;
-    const maxRetries = options.maxRetries ?? 1;
+    const maxRetries = options.maxRetries ?? 2;
 
     let workingMessages = [...messages];
     let lastError: unknown;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      // Use json_object mode on attempt 0; disable on retry in case the endpoint dislikes json_object
+      const useJsonMode = attempt === 0;
+      let raw = '';
       try {
-        const raw = await this.requestRaw(workingMessages, temperature, true);
+        raw = await this.requestRaw(workingMessages, temperature, useJsonMode);
         const json = extractJsonObject(raw);
         const result = schema.safeParse(json);
         if (result.success) {
           return result.data;
         }
-        lastError = new Error(`JSON Schema 校验失败: ${result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+        const issueSummary = result.error.issues
+          .map((i) => `${i.path.join('.') || 'root'}: ${i.message}`)
+          .join('; ');
+        lastError = new Error(`JSON Schema 校验失败: ${issueSummary}`);
         workingMessages = [
           ...messages,
-          { role: 'assistant', content: raw },
+          { role: 'assistant', content: raw.slice(0, 1500) },
           {
             role: 'user',
-            content: `你输出的 JSON 不符合 Schema 要求：${(lastError as Error).message}。请仅输出修正后的合法 JSON。`,
+            content: `你输出的 JSON 字段不符合要求（${issueSummary}）。请直接输出一个严格合法的 JSON 对象，不要包含 Markdown 代码块、解释文字或 <think> 标签。`,
           },
         ];
       } catch (err) {
         lastError = err;
         if (attempt === maxRetries) break;
+        if (raw) {
+          workingMessages = [
+            ...messages,
+            { role: 'assistant', content: raw.slice(0, 1500) },
+            {
+              role: 'user',
+              content:
+                '你上一次回复不是合法 JSON，无法解析。请直接输出纯 JSON 对象（以 { 开头，以 } 结尾），不要附带多余文字。',
+            },
+          ];
+        }
       }
     }
 

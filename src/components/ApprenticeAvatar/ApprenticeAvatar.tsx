@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { X } from 'lucide-react';
 import type { ApprenticeBrain, ApprenticeEmotion } from '@core/index.js';
 
 export type KnowledgeStage = 'blank' | 'sprout' | 'glitched' | 'structured' | 'mastered';
@@ -34,14 +35,21 @@ export function getKnowledgeStage(brain: ApprenticeBrain): KnowledgeStage {
   }
 
   const solidCount = brain.concepts.filter((c) => c.status === 'solid').length;
+  const taughtCount = brain.concepts.filter((c) => c.origin !== 'foundation').length;
+
   if (
     brain.masteryScore >= 85 ||
-    (conceptCount > 0 && solidCount === conceptCount && ruleCount >= 1 && brain.masteryScore >= 50)
+    (taughtCount > 0 && solidCount === conceptCount && ruleCount >= 1 && brain.masteryScore >= 50)
   ) {
     return 'mastered';
   }
 
-  if (brain.masteryScore >= 40 || solidCount >= 1 || (conceptCount >= 2 && ruleCount >= 2)) {
+  if (
+    brain.studentLevel === 'advanced' ||
+    brain.masteryScore >= 40 ||
+    (taughtCount >= 1 && solidCount >= 1) ||
+    (taughtCount >= 2 && ruleCount >= 2)
+  ) {
     return 'structured';
   }
 
@@ -58,8 +66,27 @@ function RobotFace({
   yOffset?: number;
 }) {
   const strokeColor = stage === 'blank' ? '#78716c' : '#1c1917';
-  const eyeY = 39 + yOffset;
-  const mouthY = 49 + yOffset;
+  const eyeY = (stage === 'structured' ? 37 : 39) + yOffset;
+  const mouthY = (stage === 'structured' ? 51.5 : 49) + yOffset;
+
+  // Stage-locked signature faces so live avatar always matches its stage preview cleanly
+  if (stage === 'structured') {
+    return (
+      <g>
+        {/* Crisp focused visor eyes cleanly centered inside y=30..44 visor */}
+        <rect x="24.5" y={eyeY - 2.3} width="6.2" height="4.6" rx="2.3" fill="#1c1917" />
+        <rect x="41.3" y={eyeY - 2.3} width="6.2" height="4.6" rx="2.3" fill="#1c1917" />
+        {/* Calm assured smile well below visor bottom (y=44) */}
+        <path
+          d={`M30.5 ${mouthY - 0.5} Q36 ${mouthY + 3.2} 41.5 ${mouthY - 0.5}`}
+          stroke="#1c1917"
+          strokeWidth="2.1"
+          fill="none"
+          strokeLinecap="round"
+        />
+      </g>
+    );
+  }
 
   return (
     <g>
@@ -170,7 +197,7 @@ export function ApprenticeMark({
       height={size}
       viewBox="0 0 72 72"
       className="shrink-0 overflow-visible"
-      aria-label={`电子徒弟形态：${stageMeta.title}`}
+      aria-label={`电子学生形态：${stageMeta.title}`}
     >
       <g key={stage} className="animate-ea-node" style={{ transformOrigin: '36px 40px' }}>
         {/* STAGE 0: BLANK — dashed blueprint silhouette */}
@@ -212,7 +239,6 @@ export function ApprenticeMark({
         {/* STAGE 1: SPROUT — crisp squircle head + tiny twin-leaf sprout antenna */}
         {stage === 'sprout' && (
           <>
-            {/* Sprout stem & leaves */}
             <path
               d="M36 23 C36 17 36 14 36 11"
               stroke="#1c1917"
@@ -235,10 +261,8 @@ export function ApprenticeMark({
               strokeLinejoin="round"
               className={isThinking ? 'animate-pulse' : ''}
             />
-            {/* Soft ear nubs */}
             <circle cx="12" cy="42" r="2.6" fill="#faf6f2" stroke="#1c1917" strokeWidth="1.8" />
             <circle cx="60" cy="42" r="2.6" fill="#faf6f2" stroke="#1c1917" strokeWidth="1.8" />
-            {/* Head */}
             <rect
               x="14"
               y="23"
@@ -256,7 +280,6 @@ export function ApprenticeMark({
         {/* STAGE 2: GLITCHED — tilted head + crooked lightning antenna + subtle rose crack */}
         {stage === 'glitched' && (
           <g transform="rotate(-5 36 42)">
-            {/* Bent zig-zag antenna */}
             <path
               d="M36 23 L32.5 16.5 L39 14 L35.5 8"
               stroke="#1c1917"
@@ -265,7 +288,6 @@ export function ApprenticeMark({
               strokeLinejoin="round"
               fill="none"
             />
-            {/* Tiny rose spark */}
             <circle cx="35.5" cy="7" r="2.2" fill="#e11d48" className="animate-pulse" />
             <path
               d="M42.5 8.5 L45 6.5 M29 9.5 L26.5 7.5"
@@ -273,10 +295,8 @@ export function ApprenticeMark({
               strokeWidth="1.6"
               strokeLinecap="round"
             />
-            {/* Offset ears */}
             <rect x="9.5" y="37" width="4.5" height="10" rx="2" fill="#faf6f2" stroke="#1c1917" strokeWidth="1.8" />
             <rect x="58" y="34" width="4.5" height="10" rx="2" fill="#faf6f2" stroke="#1c1917" strokeWidth="1.8" />
-            {/* Head shell */}
             <rect
               x="14"
               y="23"
@@ -287,7 +307,6 @@ export function ApprenticeMark({
               stroke="#1c1917"
               strokeWidth="2.2"
             />
-            {/* Subtle hairline misconception crack */}
             <path
               d="M49 23.5 L46.5 28.5 L50 30.5 L48 34"
               stroke="#e11d48"
@@ -300,18 +319,17 @@ export function ApprenticeMark({
           </g>
         )}
 
-        {/* STAGE 3: STRUCTURED — architectural visor + mini connected-graph antenna */}
+        {/* STAGE 3: STRUCTURED — architectural visor + symmetrical 3-node graph antenna */}
         {stage === 'structured' && (
           <>
-            {/* Connected 3-node graph antenna */}
             <line x1="36" y1="23" x2="36" y2="15" stroke="#1c1917" strokeWidth="1.9" />
-            <line x1="36" y1="15" x2="26" y2="10.5" stroke="#1c1917" strokeWidth="1.7" />
-            <line x1="36" y1="15" x2="46" y2="10.5" stroke="#1c1917" strokeWidth="1.7" />
+            <line x1="36" y1="15" x2="26" y2="10.5" stroke="#1c1917" strokeWidth="1.8" />
+            <line x1="36" y1="15" x2="46" y2="10.5" stroke="#1c1917" strokeWidth="1.8" />
             <circle cx="36" cy="15" r="2.2" fill="#1c1917" />
             <circle
               cx="26"
               cy="10.5"
-              r="2.4"
+              r="2.5"
               fill="#ffffff"
               stroke="#1c1917"
               strokeWidth="1.8"
@@ -320,14 +338,14 @@ export function ApprenticeMark({
             <circle
               cx="46"
               cy="10.5"
-              r="2.4"
-              fill="#1c1917"
+              r="2.5"
+              fill="#ffffff"
+              stroke="#1c1917"
+              strokeWidth="1.8"
               className={isThinking ? 'animate-pulse' : ''}
             />
-            {/* Sleek audio pods */}
             <rect x="8.5" y="34" width="5" height="15" rx="2.5" fill="#f3eeea" stroke="#1c1917" strokeWidth="1.9" />
             <rect x="58.5" y="34" width="5" height="15" rx="2.5" fill="#f3eeea" stroke="#1c1917" strokeWidth="1.9" />
-            {/* Head */}
             <rect
               x="13.5"
               y="23"
@@ -338,15 +356,15 @@ export function ApprenticeMark({
               stroke="#1c1917"
               strokeWidth="2.2"
             />
-            {/* Clean structured visor frame */}
+            {/* Visor cleanly enclosing eyes only (y=30..44) */}
             <rect
-              x="20"
-              y="31"
-              width="32"
-              height="16"
-              rx="7"
+              x="19.5"
+              y="30"
+              width="33"
+              height="14"
+              rx="6.5"
               fill="#faf6f2"
-              stroke="#e0d8cf"
+              stroke="#dcd4cb"
               strokeWidth="1.5"
             />
             <RobotFace emotion={emotion} stage="structured" yOffset={0} />
@@ -356,7 +374,6 @@ export function ApprenticeMark({
         {/* STAGE 4: MASTERED — serene double-rimmed scholar head + mortarboard cap & emerald tassel */}
         {stage === 'mastered' && (
           <>
-            {/* Faint halo outline */}
             <rect
               x="10.5"
               y="23.5"
@@ -367,10 +384,8 @@ export function ApprenticeMark({
               stroke="#dfd8cf"
               strokeWidth="1.4"
             />
-            {/* Sleek ear pods */}
             <rect x="9.5" y="37" width="4.5" height="13" rx="2.2" fill="#f3eeea" stroke="#1c1917" strokeWidth="1.8" />
             <rect x="58" y="37" width="4.5" height="13" rx="2.2" fill="#f3eeea" stroke="#1c1917" strokeWidth="1.8" />
-            {/* Head */}
             <rect
               x="14"
               y="26"
@@ -381,7 +396,6 @@ export function ApprenticeMark({
               stroke="#1c1917"
               strokeWidth="2.2"
             />
-            {/* Minimalist academic mortarboard */}
             <path
               d="M36 7 L58 15.5 L36 22.5 L14 15.5 Z"
               fill="#1c1917"
@@ -393,7 +407,6 @@ export function ApprenticeMark({
               d="M23 19.5 L23 25 C28 27 44 27 49 25 L49 19.5"
               fill="#1c1917"
             />
-            {/* Hanging emerald tassel */}
             <path
               d="M53 17 L56 26.5"
               stroke="#059669"
@@ -401,7 +414,6 @@ export function ApprenticeMark({
               strokeLinecap="round"
             />
             <circle cx="56" cy="28" r="2.2" fill="#059669" className={isThinking ? 'animate-pulse' : ''} />
-            {/* Tiny mastery glint */}
             <path
               d="M12 10 L13 12.5 L15.5 13.5 L13 14.5 L12 17 L11 14.5 L8.5 13.5 L11 12.5 Z"
               fill="#059669"
@@ -418,16 +430,21 @@ interface ApprenticeAvatarProps {
   brain: ApprenticeBrain;
   emotion: ApprenticeEmotion;
   isThinking?: boolean;
+  onClose?: () => void;
 }
 
-export function ApprenticeAvatar({ brain, emotion, isThinking }: ApprenticeAvatarProps) {
+export function ApprenticeAvatar({
+  brain,
+  emotion,
+  isThinking,
+  onClose,
+}: ApprenticeAvatarProps) {
   const [showGuide, setShowGuide] = useState(false);
   const stage = getKnowledgeStage(brain);
-  const openGaps = brain.gaps.filter((g) => !g.resolved).length;
 
   return (
     <div className="border-b border-[#e7e0d9] px-4 py-3.5">
-      <div className="flex items-center gap-3">
+      <div className="flex items-start gap-3">
         <button
           type="button"
           onClick={() => setShowGuide((v) => !v)}
@@ -439,33 +456,40 @@ export function ApprenticeAvatar({ brain, emotion, isThinking }: ApprenticeAvata
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-sm font-semibold text-[#1c1917]">
-              {brain.apprenticeName}的显式大脑
-            </span>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-sm font-semibold text-[#1c1917]">
+                {brain.apprenticeName}的显式大脑
+              </span>
+              <span className="shrink-0 rounded-md bg-[#ece6df] px-1.5 py-0.5 text-[10px] font-medium text-[#57534e]">
+                {brain.studentLevel === 'advanced'
+                  ? '进阶'
+                  : brain.studentLevel === 'intermediate'
+                    ? '初阶'
+                    : '零基础'}
+              </span>
+            </div>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                title="关闭显式大脑"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[#78716c] transition-colors hover:bg-[#e8e1da] hover:text-[#1c1917] active:scale-95 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
-          <div className="mt-2 flex items-center gap-2.5">
-            <div className="h-1 flex-1 overflow-hidden rounded-full bg-[#e8e1da]">
+          <div className="mt-2.5 flex items-center gap-2.5">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#e8e1da]">
               <div
                 className="h-full rounded-full bg-[#1c1917] transition-all duration-500"
-                style={{ width: `${Math.max(3, brain.masteryScore)}%` }}
+                style={{ width: `${brain.masteryScore}%` }}
               />
             </div>
             <span className="font-mono text-[11px] font-medium text-[#6e6760] tabular-nums">
               {brain.masteryScore}%
             </span>
-          </div>
-
-          <div className="mt-1.5 flex items-center gap-3 text-[11px] text-[#78716c]">
-            <span>概念 {brain.concepts.length}</span>
-            <span>·</span>
-            <span>规则 {brain.rules.length}</span>
-            {openGaps > 0 && (
-              <>
-                <span>·</span>
-                <span className="font-medium text-amber-700">盲区 {openGaps}</span>
-              </>
-            )}
           </div>
         </div>
       </div>

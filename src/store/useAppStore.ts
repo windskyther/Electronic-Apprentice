@@ -4,11 +4,15 @@ import {
   ApprenticeEngine,
   DemoSimulatorClient,
   OpenAICompatibleClient,
+  applyExtractionPatch,
+  computeGraphMasteryScore,
   createEmptyBrain,
   type ExamQuestion,
   type LLMClient,
+  type StudentLevel,
 } from '@core/index.js';
 import { PRESET_SCENARIOS } from '../presets/index.js';
+import { getPlatformFetch } from '../platform/desktop.js';
 import { DEFAULT_SETTINGS, db, type AppSettings, type ExamRecord, type StudySession } from './db.js';
 import { z } from 'zod';
 
@@ -42,14 +46,16 @@ interface AppState {
   clearError: () => void;
 
   selectSession: (id: string) => void;
-  createSessionFromPreset: (presetId: string) => Promise<StudySession>;
+  createSessionFromPreset: (presetId: string, studentLevel?: StudentLevel) => Promise<StudySession>;
   createCustomSession: (params: {
     subject: string;
     apprenticeName: string;
+    studentLevel: StudentLevel;
     studyNotes: string;
   }) => Promise<StudySession>;
   deleteSession: (id: string) => Promise<void>;
   resetActiveSession: () => Promise<void>;
+  resetSessionsByIds: (ids: string[]) => Promise<void>;
 
   sendTeaching: (text: string) => Promise<void>;
   runExam: (question: ExamQuestion) => Promise<ExamRecord | null>;
@@ -76,18 +82,26 @@ function buildClient(settings: AppSettings): LLMClient {
     apiKey: settings.apiKey,
     model: settings.model,
     temperature: settings.temperature,
+    fetchImpl: getPlatformFetch(),
   });
 }
 
-function createPresetSessionObject(presetId: string): StudySession {
+function createPresetSessionObject(
+  presetId: string,
+  studentLevel: StudentLevel = 'intermediate'
+): StudySession {
   const preset = PRESET_SCENARIOS.find((p) => p.id === presetId) ?? PRESET_SCENARIOS[0];
   const now = Date.now();
   const id = `sess_${now}_${Math.random().toString(36).slice(2, 6)}`;
+  let brain = createEmptyBrain(preset.subject, preset.apprenticeName, id, studentLevel);
+  if (studentLevel !== 'beginner') {
+    brain = applyExtractionPatch(brain, preset.foundations[studentLevel], null, now, 'foundation');
+  }
   return {
     id,
     title: preset.subject,
     presetId: preset.id,
-    brain: createEmptyBrain(preset.subject, preset.apprenticeName, id),
+    brain,
     questions: preset.questions.map((q) => ({ ...q })),
     examHistory: [],
     lastEmotion: 'curious',
@@ -118,25 +132,40 @@ export const useAppStore = create<AppState>((set, get) => ({
   init: async () => {
     if (get().initialized) return;
     const savedSettings = (await db.settings.get('default')) ?? DEFAULT_SETTINGS;
-    let sessions = await db.sessions.orderBy('updatedAt').reverse().toArray();
-
-    if (sessions.length === 0) {
-      const starter = createPresetSessionObject('preset_newton');
-      await db.sessions.put(starter);
-      sessions = [starter];
+    const rawSessions = await db.sessions.orderBy('updatedAt').reverse().toArray();
+    const migratedSessions: StudySession[] = [];
+    const sessions = rawSessions.map((s) => {
+      const hasGraph = s.brain.concepts.length > 0 || s.brain.rules.length > 0;
+      if (s.brain.masteryScore === 0 && hasGraph) {
+        const updated: StudySession = {
+          ...s,
+          brain: {
+            ...s.brain,
+            masteryScore: computeGraphMasteryScore(s.brain),
+          },
+        };
+        migratedSessions.push(updated);
+        return updated;
+      }
+      return s;
+    });
+    if (migratedSessions.length > 0) {
+      await db.sessions.bulkPut(migratedSessions);
     }
 
-    const first = sessions[0];
-    const latestExam = first.examHistory[first.examHistory.length - 1];
+    const first = sessions[0] ?? null;
+    const latestExam = first ? first.examHistory[first.examHistory.length - 1] : undefined;
 
     set({
       initialized: true,
       settings: savedSettings,
       sessions,
-      activeSessionId: first.id,
-      selectedQuestionId: first.questions[0]?.id ?? null,
-      activeBlamedRuleIds: latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedRuleIds : [],
-      activeBlamedConceptIds: latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedConceptIds : [],
+      activeSessionId: first?.id ?? null,
+      selectedQuestionId: first?.questions[0]?.id ?? null,
+      activeBlamedRuleIds:
+        latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedRuleIds : [],
+      activeBlamedConceptIds:
+        latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedConceptIds : [],
     });
   },
 
@@ -159,8 +188,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  createSessionFromPreset: async (presetId) => {
-    const session = createPresetSessionObject(presetId);
+  createSessionFromPreset: async (presetId, studentLevel = 'intermediate') => {
+    const session = createPresetSessionObject(presetId, studentLevel);
     await db.sessions.put(session);
     set((state) => ({
       sessions: [session, ...state.sessions],
@@ -176,25 +205,46 @@ export const useAppStore = create<AppState>((set, get) => ({
     return session;
   },
 
-  createCustomSession: async ({ subject, apprenticeName, studyNotes }) => {
+  createCustomSession: async ({ subject, apprenticeName, studentLevel, studyNotes }) => {
     const trimmedSubject = subject.trim() || '自定义学科课题';
     const trimmedName = apprenticeName.trim() || '小悟';
     const now = Date.now();
     const id = `sess_${now}_${Math.random().toString(36).slice(2, 6)}`;
 
+    let brain = createEmptyBrain(trimmedSubject, trimmedName, id, studentLevel);
     let questions: ExamQuestion[] = [];
-    if (studyNotes.trim()) {
+    const needsLlmPrep = Boolean(studyNotes.trim()) || studentLevel !== 'beginner';
+
+    if (needsLlmPrep) {
       set({ isGeneratingQuestions: true, errorBanner: null });
-      try {
-        const engine = new ApprenticeEngine(buildClient(get().settings));
-        questions = await engine.generateQuestions(trimmedSubject, studyNotes.trim(), 3);
-      } catch (err) {
-        set({
-          errorBanner: `自动出题失败（已创建默认模板考题）：${err instanceof Error ? err.message : String(err)}`,
-        });
-      } finally {
-        set({ isGeneratingQuestions: false });
+      const engine = new ApprenticeEngine(buildClient(get().settings));
+      const errors: string[] = [];
+
+      const [qRes, fRes] = await Promise.allSettled([
+        studyNotes.trim()
+          ? engine.generateQuestions(trimmedSubject, studyNotes.trim(), 3)
+          : Promise.resolve([] as ExamQuestion[]),
+        studentLevel !== 'beginner'
+          ? engine.seedFoundation(brain, studentLevel, studyNotes.trim())
+          : Promise.resolve(brain),
+      ]);
+
+      if (qRes.status === 'fulfilled') {
+        questions = qRes.value;
+      } else {
+        errors.push(`自动出题失败：${qRes.reason instanceof Error ? qRes.reason.message : String(qRes.reason)}`);
       }
+
+      if (fRes.status === 'fulfilled') {
+        brain = fRes.value;
+      } else {
+        errors.push(`前置知识初始化失败：${fRes.reason instanceof Error ? fRes.reason.message : String(fRes.reason)}`);
+      }
+
+      if (errors.length > 0) {
+        set({ errorBanner: errors.join('；') });
+      }
+      set({ isGeneratingQuestions: false });
     }
 
     if (questions.length === 0) {
@@ -213,7 +263,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       id,
       title: trimmedSubject,
       presetId: null,
-      brain: createEmptyBrain(trimmedSubject, trimmedName, id),
+      brain,
       questions,
       examHistory: [],
       lastEmotion: 'curious',
@@ -239,12 +289,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     await db.sessions.delete(id);
     const remaining = get().sessions.filter((s) => s.id !== id);
     if (remaining.length === 0) {
-      const starter = createPresetSessionObject('preset_newton');
-      await db.sessions.put(starter);
       set({
-        sessions: [starter],
-        activeSessionId: starter.id,
-        selectedQuestionId: starter.questions[0]?.id ?? null,
+        sessions: [],
+        activeSessionId: null,
+        selectedQuestionId: null,
+        highlightedMessageId: null,
+        highlightedNodeId: null,
         activeBlamedRuleIds: [],
         activeBlamedConceptIds: [],
       });
@@ -259,22 +309,52 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   resetActiveSession: async () => {
-    const active = get().sessions.find((s) => s.id === get().activeSessionId);
-    if (!active) return;
-    const reset: StudySession = {
-      ...active,
-      brain: createEmptyBrain(active.brain.subject, active.brain.apprenticeName, active.id),
-      examHistory: [],
-      lastEmotion: 'curious',
-      updatedAt: Date.now(),
-    };
-    await db.sessions.put(reset);
+    const activeId = get().activeSessionId;
+    if (!activeId) return;
+    await get().resetSessionsByIds([activeId]);
+  },
+
+  resetSessionsByIds: async (ids) => {
+    const idSet = new Set(ids);
+    if (idSet.size === 0) return;
+    const now = Date.now();
+    const updatedSessions: StudySession[] = [];
+    const nextSessions = get().sessions.map((s) => {
+      if (!idSet.has(s.id)) return s;
+      const level = s.brain.studentLevel ?? 'beginner';
+      let freshBrain = createEmptyBrain(s.brain.subject, s.brain.apprenticeName, s.id, level);
+      if (s.presetId && level !== 'beginner') {
+        const preset = PRESET_SCENARIOS.find((p) => p.id === s.presetId);
+        if (preset) {
+          freshBrain = applyExtractionPatch(
+            freshBrain,
+            preset.foundations[level],
+            null,
+            now,
+            'foundation'
+          );
+        }
+      }
+      const cleared: StudySession = {
+        ...s,
+        brain: freshBrain,
+        examHistory: [],
+        lastEmotion: 'curious',
+        updatedAt: now,
+      };
+      updatedSessions.push(cleared);
+      return cleared;
+    });
+
+    await db.sessions.bulkPut(updatedSessions);
+    const activeWasCleared = Boolean(get().activeSessionId && idSet.has(get().activeSessionId!));
+
     set((state) => ({
-      sessions: state.sessions.map((s) => (s.id === reset.id ? reset : s)),
-      highlightedMessageId: null,
-      highlightedNodeId: null,
-      activeBlamedRuleIds: [],
-      activeBlamedConceptIds: [],
+      sessions: nextSessions,
+      highlightedMessageId: activeWasCleared ? null : state.highlightedMessageId,
+      highlightedNodeId: activeWasCleared ? null : state.highlightedNodeId,
+      activeBlamedRuleIds: activeWasCleared ? [] : state.activeBlamedRuleIds,
+      activeBlamedConceptIds: activeWasCleared ? [] : state.activeBlamedConceptIds,
       errorBanner: null,
     }));
   },
@@ -296,11 +376,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
       await db.sessions.put(updated);
 
-      // Clear blamed highlights for rules that were removed/corrected
+      // Clear blamed highlights for rules/concepts that were removed or healed
       const survivingRuleIds = new Set(updated.brain.rules.map((r) => r.id));
+      const stillFlawedConceptIds = new Set(
+        updated.brain.concepts.filter((c) => c.status === 'flawed').map((c) => c.id)
+      );
       set((state) => ({
         sessions: [updated, ...state.sessions.filter((s) => s.id !== updated.id)],
         activeBlamedRuleIds: state.activeBlamedRuleIds.filter((id) => survivingRuleIds.has(id)),
+        activeBlamedConceptIds: state.activeBlamedConceptIds.filter((id) =>
+          stillFlawedConceptIds.has(id)
+        ),
         highlightedMessageId: null,
       }));
     } catch (err) {
@@ -397,15 +483,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         apiKey,
         model,
         temperature: 0,
+        fetchImpl: getPlatformFetch(),
       });
-      const pingSchema = z.object({ ok: z.boolean() });
+      const pingSchema = z.object({
+        ok: z.preprocess(
+          (v) => (typeof v === 'boolean' ? v : typeof v === 'string' ? v.trim().toLowerCase() === 'true' : true),
+          z.boolean()
+        ),
+      });
       await client.completeJson(
         [
-          { role: 'system', content: '只返回 JSON: {"ok": true}' },
+          { role: 'system', content: '请只返回一个合法 JSON 对象：{"ok": true}，不要输出任何其他内容。' },
           { role: 'user', content: 'ping' },
         ],
         pingSchema,
-        { maxRetries: 0 }
+        { maxRetries: 1 }
       );
       return { ok: true, message: `连接成功！模型 ${model} 可正常输出结构化 JSON。` };
     } catch (err) {
@@ -434,13 +526,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     const parsed = JSON.parse(rawJson) as { session?: StudySession; brain?: unknown };
     const candidate = parsed.session ?? (parsed as unknown as StudySession);
     const validBrain = ApprenticeBrainSchema.parse(candidate.brain);
+    const hasGraph = validBrain.concepts.length > 0 || validBrain.rules.length > 0;
+    const masteryScore =
+      validBrain.masteryScore === 0 && hasGraph
+        ? computeGraphMasteryScore(validBrain)
+        : validBrain.masteryScore;
     const now = Date.now();
     const id = `sess_imp_${now}`;
     const imported: StudySession = {
       id,
       title: candidate.title || validBrain.subject,
       presetId: candidate.presetId ?? null,
-      brain: { ...validBrain, id },
+      brain: { ...validBrain, id, masteryScore },
       questions: Array.isArray(candidate.questions) ? candidate.questions : [],
       examHistory: Array.isArray(candidate.examHistory) ? candidate.examHistory : [],
       lastEmotion: candidate.lastEmotion ?? 'curious',

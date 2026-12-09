@@ -1,4 +1,16 @@
-import type { ExamQuestion } from '@core/index.js';
+import type { BrainExtractionPatch, ExamQuestion, StudentLevel } from '@core/index.js';
+
+export interface StudentLevelMeta {
+  level: StudentLevel;
+  label: string;
+  tag: string;
+}
+
+export const STUDENT_LEVEL_OPTIONS: StudentLevelMeta[] = [
+  { level: 'beginner', label: '零基础', tag: '白纸起步' },
+  { level: 'intermediate', label: '初阶学生', tag: '懂基础概念' },
+  { level: 'advanced', label: '进阶学生', tag: '直奔边界难点' },
+];
 
 export interface QuickPromptChip {
   label: string;
@@ -15,6 +27,7 @@ export interface PresetScenario {
   apprenticeName: string;
   starterPrompts: QuickPromptChip[];
   questions: ExamQuestion[];
+  foundations: Record<Exclude<StudentLevel, 'beginner'>, BrainExtractionPatch>;
 }
 
 export const PRESET_SCENARIOS: PresetScenario[] = [
@@ -23,7 +36,7 @@ export const PRESET_SCENARIOS: PresetScenario[] = [
     subject: '高中物理 · 牛顿第一定律与惯性',
     badge: '物理',
     shortTitle: '牛顿定律与惯性',
-    description: '经典生活直觉误区：测试“物体不受力就会停下来”被小悟照单全收后，如何在光滑冰面考题中翻车。',
+    description: '检验“力维持运动”生活直觉在光滑冰面考题中的表现。',
     apprenticeName: '小悟',
     starterPrompts: [
       {
@@ -60,13 +73,85 @@ export const PRESET_SCENARIOS: PresetScenario[] = [
         targetMisconception: '离开发动机推力就会减速停止',
       },
     ],
+    foundations: {
+      intermediate: {
+        upsertConcepts: [
+          {
+            label: '速度与方向',
+            understanding: '描述物体运动快慢和运动方向的物理量',
+            confidence: 0.85,
+            status: 'solid',
+          },
+          {
+            label: '常见外力',
+            understanding: '推力、拉力、重力等物体之间的相互作用',
+            confidence: 0.8,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '力可以作用于物体，使物体开始运动或改变运动快慢',
+            condition: '基础力学常识',
+            relatedConceptLabels: ['常见外力', '速度与方向'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [
+          {
+            question: '物体动起来以后，如果撤掉所有外力，它会停下来还是一直动下去？',
+            relatedConceptLabels: ['常见外力', '速度与方向'],
+          },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '初阶前置知识',
+      },
+      advanced: {
+        upsertConcepts: [
+          {
+            label: '合外力',
+            understanding: '作用在物体上所有外力的矢量和',
+            confidence: 0.9,
+            status: 'solid',
+          },
+          {
+            label: '摩擦力',
+            understanding: '接触面之间阻碍物体相对运动的力',
+            confidence: 0.88,
+            status: 'solid',
+          },
+          {
+            label: '运动状态',
+            understanding: '由物体的速度大小和方向共同决定',
+            confidence: 0.88,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '日常生活中滑行的物体最终停下，是因为接触面存在阻碍运动的摩擦力',
+            condition: '存在粗糙接触面的真实环境',
+            relatedConceptLabels: ['摩擦力', '合外力'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [
+          {
+            question: '如果彻底抽离摩擦力和空气阻力（合外力严格为零），力到底是维持运动还是改变运动状态的原因？',
+            relatedConceptLabels: ['合外力', '运动状态'],
+          },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '进阶前置知识',
+      },
+    },
   },
   {
     id: 'preset_recursion',
     subject: '计算机基础 · 递归与调用栈',
     badge: '计算机',
     shortTitle: '递归与调用栈',
-    description: '理工科高频痛点：如果讲递归只讲“自己调用自己”却遗漏终止条件（Base Case），小悟会写出死递归。',
+    description: '检验讲解递归时遗漏终止条件（Base Case）与栈溢出的后果。',
     apprenticeName: '小悟',
     starterPrompts: [
       {
@@ -103,13 +188,85 @@ export const PRESET_SCENARIOS: PresetScenario[] = [
         targetMisconception: '不理解递归背后的调用栈内存开销',
       },
     ],
+    foundations: {
+      intermediate: {
+        upsertConcepts: [
+          {
+            label: '函数与参数',
+            understanding: '接收输入参数、执行逻辑并返回结果的代码块',
+            confidence: 0.88,
+            status: 'solid',
+          },
+          {
+            label: '条件分支 (if)',
+            understanding: '根据布尔条件决定程序走哪条执行路径',
+            confidence: 0.85,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '一个函数内部可以调用其他函数，并等待其返回结果后继续执行',
+            condition: '常规函数调用',
+            relatedConceptLabels: ['函数与参数'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [
+          {
+            question: '如果函数在里面调用的不是别的函数，而是调用它自己，程序会怎么执行？',
+            relatedConceptLabels: ['函数与参数'],
+          },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '初阶前置知识',
+      },
+      advanced: {
+        upsertConcepts: [
+          {
+            label: '函数调用基础',
+            understanding: '每次函数调用需要独立保存本次的参数和局部变量',
+            confidence: 0.9,
+            status: 'solid',
+          },
+          {
+            label: '循环结构 (for/while)',
+            understanding: '通过迭代变量重复执行代码块，通常只占用固定局部变量空间',
+            confidence: 0.88,
+            status: 'solid',
+          },
+          {
+            label: '自调用思想',
+            understanding: '把大问题拆成结构相同的子问题来表达',
+            confidence: 0.82,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '普通循环在原地更新迭代变量，不会随着循环次数线性增加函数调用上下文',
+            condition: '迭代执行',
+            relatedConceptLabels: ['循环结构 (for/while)'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [
+          {
+            question: '递归到底要同时满足哪些条件才不会出事？底层内存上它和 for 循环的核心差异在哪？',
+            relatedConceptLabels: ['函数调用基础', '自调用思想'],
+          },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '进阶前置知识',
+      },
+    },
   },
   {
     id: 'preset_english',
     subject: '高中英语 · if 条件句与虚拟语气',
     badge: '英语',
     shortTitle: 'if 虚拟语气边界',
-    description: '跨学科通用演示：展示“过度泛化语法规则”时，小悟如何自信填出 If I am a bird。',
+    description: '检验过度泛化语法规则时，真实条件句与虚拟语气的边界判断。',
     apprenticeName: '小悟',
     starterPrompts: [
       {
@@ -139,6 +296,66 @@ export const PRESET_SCENARIOS: PresetScenario[] = [
         targetMisconception: '学完虚拟语气后反过来把真实条件句也全填成 were',
       },
     ],
+    foundations: {
+      intermediate: {
+        upsertConcepts: [
+          {
+            label: '一般现在时 be 动词',
+            understanding: '主语是 I 时配 am，he/she/it 配 is，you/they 配 are',
+            confidence: 0.9,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '陈述句一般现在时中，主语 I 后面搭配 am',
+            condition: '普通陈述句一般现在时',
+            relatedConceptLabels: ['一般现在时 be 动词'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [
+          {
+            question: '放到 if 引导的假设句子里，主语是 I 还是固定用 am 吗？',
+            relatedConceptLabels: ['一般现在时 be 动词'],
+          },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '初阶前置知识',
+      },
+      advanced: {
+        upsertConcepts: [
+          {
+            label: '真实条件句（主将从现）',
+            understanding: '可能发生的条件假设，主句用将来时 will，if 从句用一般现在时',
+            confidence: 0.9,
+            status: 'solid',
+          },
+          {
+            label: '情态动词 would',
+            understanding: '常用于表示假设结果或委婉推测',
+            confidence: 0.85,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '对于未来可能发生的真实条件，if 从句使用一般现在时（如 If it rains / If I am free）',
+            condition: '可能实现的真实条件句',
+            relatedConceptLabels: ['真实条件句（主将从现）'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [
+          {
+            question: '但如果 if 后面说的是眼下根本不可能发生的假设（主句用了 would），从句里的 be 动词要怎么变？',
+            relatedConceptLabels: ['真实条件句（主将从现）', '情态动词 would'],
+          },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '进阶前置知识',
+      },
+    },
   },
 ];
 
@@ -158,7 +375,7 @@ export const LLM_PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
     placeholderKey: 'sk-...',
-    hint: '性价比极高，支持浏览器直连（也可填 deepseek-flash）',
+    hint: '性价比极高，支持浏览器直连',
   },
   {
     id: 'qwen',
@@ -174,7 +391,7 @@ export const LLM_PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     defaultModel: 'glm-4-flash',
     placeholderKey: '你的智谱 API Key',
-    hint: 'GLM-4-Flash 免费额度充足，适合学生调试',
+    hint: 'GLM-4-Flash 免费额度充足',
   },
   {
     id: 'openai',
@@ -190,6 +407,6 @@ export const LLM_PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: 'http://localhost:11434/v1',
     defaultModel: 'qwen2.5:7b',
     placeholderKey: 'ollama',
-    hint: '本地运行，需设置 OLLAMA_ORIGINS=* 以允许浏览器访问',
+    hint: '本地运行，桌面端零 CORS 限制',
   },
 ];

@@ -6,14 +6,12 @@ import {
   Loader2,
   Plus,
   RefreshCw,
-  ShieldCheck,
 } from 'lucide-react';
 import type { ExamQuestion } from '@core/index.js';
 import type { ExamRecord } from '../../store/db.js';
 
 interface ExamPanelProps {
   apprenticeName: string;
-  brainEmpty: boolean;
   questions: ExamQuestion[];
   selectedQuestionId: string | null;
   examHistory: ExamRecord[];
@@ -28,7 +26,6 @@ interface ExamPanelProps {
 
 export function ExamPanel({
   apprenticeName,
-  brainEmpty,
   questions,
   selectedQuestionId,
   examHistory,
@@ -108,11 +105,6 @@ export function ExamPanel({
               自定义出题
             </button>
           </div>
-
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-[#78716c]">
-            <ShieldCheck className="h-3.5 w-3.5 text-[#1c1917]" />
-            闭卷隔离 · 仅凭 Brain JSON 作答
-          </span>
         </div>
 
         {/* Inline add question form */}
@@ -132,7 +124,7 @@ export function ExamPanel({
               type="text"
               value={customAnswer}
               onChange={(e) => setCustomAnswer(e.target.value)}
-              placeholder="输入标准参考答案（仅隐形考官可见，不会泄露给徒弟）"
+              placeholder="输入标准参考答案"
               className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3.5 py-2 text-xs text-[#1c1917] transition-colors focus:border-[#1c1917] focus:bg-white focus:outline-none"
             />
             <div className="flex justify-end gap-2">
@@ -168,13 +160,7 @@ export function ExamPanel({
               </p>
             )}
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#f0eae4] pt-3.5">
-              <span className="text-xs text-[#8a827a]">
-                {brainEmpty
-                  ? '当前大脑为空，开考可验证“空白大脑零知识泄露”'
-                  : `已剥离历史对话，${apprenticeName}只能调用右侧图谱节点推理`}
-              </span>
-
+            <div className="mt-4 flex items-center justify-end border-t border-[#f0eae4] pt-3.5">
               <button
                 type="button"
                 disabled={isExamining}
