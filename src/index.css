@@ -1,0 +1,232 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #faf6f2;
+  --color-rail: #f3eeea;
+  --color-surface: #ffffff;
+  --color-subtle: #f5f0eb;
+  --color-hairline: #e7e0d9;
+  --color-ink: #1c1917;
+  --color-ink-muted: #6e6760;
+  --color-ink-faint: #9b938b;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: #faf6f2;
+    color: #1c1917;
+    font-family:
+      'Inter',
+      'PingFang SC',
+      'Microsoft YaHei',
+      -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      sans-serif;
+  }
+}
+
+/* Copilot-style floating soft shadows */
+.copilot-composer-shadow {
+  box-shadow:
+    0 12px 32px -6px rgba(28, 25, 23, 0.08),
+    0 2px 6px -1px rgba(28, 25, 23, 0.04),
+    0 0 0 1px rgba(231, 224, 217, 0.9);
+  transition:
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.copilot-composer-shadow:focus-within {
+  box-shadow:
+    0 16px 38px -6px rgba(28, 25, 23, 0.11),
+    0 3px 10px -2px rgba(28, 25, 23, 0.05),
+    0 0 0 1px rgba(168, 162, 158, 0.85);
+}
+
+.copilot-card-shadow {
+  box-shadow:
+    0 2px 10px -2px rgba(28, 25, 23, 0.045),
+    0 1px 2px rgba(28, 25, 23, 0.03);
+}
+
+/* Smooth editorial motion primitives */
+@keyframes ea-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ea-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ea-modal-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ea-node-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes ea-traceback-ring {
+  0%,
+  100% {
+    box-shadow:
+      0 2px 10px -2px rgba(28, 25, 23, 0.05),
+      0 0 0 0 rgba(225, 29, 72, 0.18);
+  }
+  50% {
+    box-shadow:
+      0 6px 18px -4px rgba(225, 29, 72, 0.12),
+      0 0 0 4px rgba(225, 29, 72, 0.12);
+  }
+}
+
+@keyframes ea-thinking-wave {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes ea-float-gentle {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+.animate-ea-fade-up {
+  animation: ea-fade-up 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-ea-fade-in {
+  animation: ea-fade-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-ea-modal {
+  animation: ea-modal-pop 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ea-node {
+  animation: ea-node-pop 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ea-traceback {
+  animation: ea-traceback-ring 2.2s ease-in-out infinite;
+}
+
+.animate-ea-float {
+  animation: ea-float-gentle 3.4s ease-in-out infinite;
+}
+
+.ea-dot-1 {
+  animation: ea-thinking-wave 1.2s ease-in-out infinite;
+}
+.ea-dot-2 {
+  animation: ea-thinking-wave 1.2s ease-in-out 0.16s infinite;
+}
+.ea-dot-3 {
+  animation: ea-thinking-wave 1.2s ease-in-out 0.32s infinite;
+}
+
+/* Smooth panel width/opacity drawer easing */
+.ea-drawer-transition {
+  transition:
+    width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms ease;
+}
+
+/* React Flow monochrome controls override */
+.react-flow__controls {
+  box-shadow: 0 2px 8px rgba(28, 25, 23, 0.06) !important;
+  border: 1px solid #e7e0d9 !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background: #ffffff !important;
+  border-bottom: 1px solid #efeae4 !important;
+  color: #44403c !important;
+  transition: background-color 180ms ease;
+}
+
+.react-flow__controls-button:hover {
+  background: #f5f0eb !important;
+}
+
+/* Smooth edge stroke changes */
+.react-flow__edge-path {
+  transition:
+    stroke 260ms ease,
+    stroke-width 260ms ease;
+}
+
+/* Minimal warm scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #dfd8d0;
+  border-radius: 9999px;
+  transition: background-color 200ms ease;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #c7beb5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

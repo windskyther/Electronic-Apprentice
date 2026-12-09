@@ -1,0 +1,66 @@
+import Dexie, { type EntityTable } from 'dexie';
+import type {
+  ApprenticeBrain,
+  ApprenticeEmotion,
+  ApprenticeExamAnswer,
+  ExamDiagnosis,
+  ExamQuestion,
+  GroundednessReport,
+  TracedOrigin,
+} from '@core/index.js';
+
+export interface ExamRecord {
+  id: string;
+  question: ExamQuestion;
+  answer: ApprenticeExamAnswer;
+  groundedness: GroundednessReport;
+  retriesUsed: number;
+  diagnosis: ExamDiagnosis;
+  tracedOrigins: TracedOrigin;
+  timestamp: number;
+}
+
+export interface StudySession {
+  id: string;
+  title: string;
+  presetId: string | null;
+  brain: ApprenticeBrain;
+  questions: ExamQuestion[];
+  examHistory: ExamRecord[];
+  lastEmotion: ApprenticeEmotion;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AppSettings {
+  id: 'default';
+  mode: 'demo' | 'live';
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  temperature: number;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  id: 'default',
+  mode: 'demo',
+  baseUrl: 'https://api.deepseek.com/v1',
+  apiKey: '',
+  model: 'deepseek-chat',
+  temperature: 0.2,
+};
+
+class ApprenticeDatabase extends Dexie {
+  sessions!: EntityTable<StudySession, 'id'>;
+  settings!: EntityTable<AppSettings, 'id'>;
+
+  constructor() {
+    super('ElectronicApprenticeDB');
+    this.version(1).stores({
+      sessions: 'id, updatedAt, presetId',
+      settings: 'id',
+    });
+  }
+}
+
+export const db = new ApprenticeDatabase();

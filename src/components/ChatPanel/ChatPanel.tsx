@@ -1,0 +1,381 @@
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import {
+  ArrowUp,
+  ClipboardCheck,
+  Loader2,
+  Network,
+  Plus,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import type { ApprenticeEmotion, TeachingMessage } from '@core/index.js';
+import type { QuickPromptChip } from '../../presets/index.js';
+import {
+  ApprenticeMark,
+  type KnowledgeStage,
+} from '../ApprenticeAvatar/ApprenticeAvatar.js';
+
+interface ChatPanelProps {
+  sessionId: string;
+  subject: string;
+  apprenticeName: string;
+  emotion: ApprenticeEmotion;
+  knowledgeStage: KnowledgeStage;
+  messages: TeachingMessage[];
+  draftText: string;
+  isTeaching: boolean;
+  highlightedMessageId: string | null;
+  starterPrompts: QuickPromptChip[];
+  brainPanelOpen: boolean;
+  onDraftChange: (text: string) => void;
+  onSend: (text: string) => void;
+  onClearHighlight: () => void;
+  onGoToExam: () => void;
+  onOpenNewModal: () => void;
+  onToggleBrainPanel: () => void;
+}
+
+export function ChatPanel({
+  sessionId,
+  subject,
+  apprenticeName,
+  emotion,
+  knowledgeStage,
+  messages,
+  draftText,
+  isTeaching,
+  highlightedMessageId,
+  starterPrompts,
+  brainPanelOpen,
+  onDraftChange,
+  onSend,
+  onClearHighlight,
+  onGoToExam,
+  onOpenNewModal,
+  onToggleBrainPanel,
+}: ChatPanelProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const prevSessionRef = useRef<string | null>(null);
+  const prevMsgCountRef = useRef<number>(messages.length);
+
+  // Instant jump to the latest message BEFORE paint on mount or session switch (no top-to-bottom drag)
+  useLayoutEffect(() => {
+    const isSessionSwitch = prevSessionRef.current !== sessionId;
+    prevSessionRef.current = sessionId;
+
+    if (isSessionSwitch) {
+      prevMsgCountRef.current = messages.length;
+      if (!highlightedMessageId && scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+      }
+    }
+  }, [sessionId, messages.length, highlightedMessageId]);
+
+  // Smooth scroll only when jumping to a traceback target
+  useEffect(() => {
+    if (highlightedMessageId && msgRefs.current[highlightedMessageId]) {
+      msgRefs.current[highlightedMessageId]?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }
+  }, [highlightedMessageId]);
+
+  // Smooth scroll only when new messages arrive inside the same session
+  useEffect(() => {
+    const grewInSameSession =
+      prevSessionRef.current === sessionId &&
+      (messages.length > prevMsgCountRef.current || isTeaching);
+    prevMsgCountRef.current = messages.length;
+
+    if (grewInSameSession && !highlightedMessageId) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [sessionId, messages.length, isTeaching, highlightedMessageId]);
+
+  const handleSubmit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!draftText.trim() || isTeaching) return;
+    onSend(draftText);
+  };
+
+  const renderFloatingComposer = (centered: boolean) => (
+    <form
+      onSubmit={handleSubmit}
+      className={`w-full rounded-[24px] bg-white px-4 pt-3.5 pb-3 copilot-composer-shadow ${
+        centered ? 'max-w-[640px]' : 'max-w-[720px]'
+      }`}
+    >
+      <textarea
+        ref={textareaRef}
+        value={draftText}
+        onChange={(e) => onDraftChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            handleSubmit();
+          }
+        }}
+        placeholder={`用自己的话教教${apprenticeName}…`}
+        rows={centered ? 2 : 1}
+        disabled={isTeaching}
+        className="w-full resize-none bg-transparent px-1 text-[15px] leading-relaxed text-[#1c1917] placeholder:text-[#9b938b] focus:outline-none disabled:opacity-60"
+      />
+
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenNewModal}
+            title="新建课题或切换学科副本"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e7e0d9] bg-white text-[#44403c] transition-all duration-200 hover:bg-[#f5f0eb] hover:text-[#1c1917] active:scale-95 cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onGoToExam}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-3 text-xs font-medium text-[#3f3a36] transition-all duration-200 hover:border-[#1c1917] hover:text-[#1c1917] active:scale-[0.97] cursor-pointer"
+          >
+            <ClipboardCheck className="h-3.5 w-3.5" />
+            闭卷检验
+          </button>
+
+          {!brainPanelOpen && (
+            <button
+              type="button"
+              onClick={onToggleBrainPanel}
+              className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-3 text-xs font-medium text-[#3f3a36] transition-all duration-200 hover:border-[#1c1917] hover:text-[#1c1917] active:scale-[0.97] cursor-pointer"
+            >
+              <Network className="h-3.5 w-3.5" />
+              脑图谱
+            </button>
+          )}
+        </div>
+
+        <button
+          type="submit"
+          disabled={!draftText.trim() || isTeaching}
+          title="发送讲解（Enter）"
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all duration-200 hover:bg-[#332e2b] active:scale-90 disabled:cursor-not-allowed disabled:bg-[#e7e0d9] disabled:text-[#a8a29e] cursor-pointer"
+        >
+          {isTeaching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+        </button>
+      </div>
+    </form>
+  );
+
+  // Empty state: Copilot centered calm landing canvas with staggered reveal
+  if (messages.length === 0 && !isTeaching) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-between overflow-y-auto px-5 py-8">
+        <div className="my-auto flex w-full max-w-[680px] flex-col items-center">
+          <div className="animate-ea-fade-up flex flex-col items-center">
+            <div className="mb-3 animate-ea-float">
+              <ApprenticeMark emotion={emotion} stage={knowledgeStage} size={52} />
+            </div>
+            <h2 className="text-center text-2xl font-semibold tracking-tight text-[#1c1917]">
+              你好师父，今天想教「{apprenticeName}」什么？
+            </h2>
+            <p className="mt-1.5 mb-7 text-center text-xs text-[#78716c]">
+              当前课题：{subject} · {apprenticeName}现在大脑一片空白，只记你教给它的内容
+            </p>
+          </div>
+
+          <div className="animate-ea-fade-up flex w-full justify-center" style={{ animationDelay: '60ms' }}>
+            {renderFloatingComposer(true)}
+          </div>
+
+          <div
+            className="animate-ea-fade-up mt-6 flex max-w-[620px] flex-wrap justify-center gap-2"
+            style={{ animationDelay: '120ms' }}
+          >
+            {starterPrompts.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={() => {
+                  onDraftChange(chip.text);
+                  textareaRef.current?.focus();
+                }}
+                className="rounded-xl border border-[#e7e0d9] bg-white/95 px-3.5 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:-translate-y-[1px] hover:border-[#cfc6bd] hover:bg-white active:scale-[0.98] cursor-pointer"
+              >
+                {chip.label}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              onClick={onGoToExam}
+              className="rounded-xl border border-[#e7e0d9] bg-white/95 px-3.5 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:-translate-y-[1px] hover:border-[#cfc6bd] hover:bg-white active:scale-[0.98] cursor-pointer"
+            >
+              先去考场测试“空白大脑”
+            </button>
+          </div>
+        </div>
+
+        <p className="animate-ea-fade-in mt-6 text-center text-[11px] text-[#9b938b]">
+          电子徒弟严格依据显式脑内图谱推理 · 数据仅存本机 IndexedDB
+        </p>
+      </div>
+    );
+  }
+
+  // Active conversation: Copilot editorial reading stream + pinned floating composer
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {highlightedMessageId && (
+        <div className="animate-ea-fade-up border-b border-[#e7e0d9] bg-white/90 px-5 py-2">
+          <div className="mx-auto flex max-w-[720px] items-center justify-between gap-2 text-xs text-[#1c1917]">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-rose-600 animate-pulse" />
+              <span>
+                已定位考场错因原话，可直接在下方补充纠正。
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onClearHighlight}
+              className="rounded-md p-1 text-[#78716c] transition-colors hover:bg-[#f3eeea] hover:text-[#1c1917] cursor-pointer"
+              title="关闭提示"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-5 py-6">
+        <div className="mx-auto max-w-[720px] space-y-7">
+          {messages.map((msg) => {
+            const isStudent = msg.role === 'student';
+            const isHighlighted = highlightedMessageId === msg.id;
+
+            if (isStudent) {
+              return (
+                <div
+                  key={msg.id}
+                  ref={(el) => {
+                    msgRefs.current[msg.id] = el;
+                  }}
+                  className="animate-ea-fade-up flex flex-col items-end"
+                >
+                  <div
+                    className={`max-w-[82%] rounded-2xl px-4 py-3 text-[14.5px] leading-relaxed text-[#1c1917] transition-all duration-300 ${
+                      isHighlighted
+                        ? 'animate-ea-traceback border border-rose-300 border-l-4 border-l-rose-600 bg-white'
+                        : 'bg-[#efeae4]'
+                    }`}
+                  >
+                    <p className="whitespace-pre-wrap">{msg.content}</p>
+
+                    {isHighlighted && (
+                      <div className="animate-ea-fade-in mt-2.5 flex items-center justify-between gap-3 border-t border-[#f0e6e4] pt-2 text-xs">
+                        <span className="font-medium text-rose-700">
+                          考场错因溯源指向此条讲解
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDraftChange('纠正一下我刚才讲的内容：');
+                            textareaRef.current?.focus();
+                          }}
+                          className="rounded-lg bg-[#1c1917] px-2.5 py-1 text-[11px] font-medium text-white transition-all hover:bg-[#332e2b] active:scale-95 cursor-pointer"
+                        >
+                          针对此句纠偏
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={msg.id}
+                ref={(el) => {
+                  msgRefs.current[msg.id] = el;
+                }}
+                className="animate-ea-fade-up space-y-2.5"
+              >
+                <div className="flex items-center gap-2">
+                  <ApprenticeMark emotion={emotion} stage={knowledgeStage} size={26} />
+                  <span className="text-xs font-semibold text-[#1c1917]">{apprenticeName}</span>
+                </div>
+
+                <div className="pl-8 text-[15px] leading-[1.75] text-[#292524]">
+                  <p className="whitespace-pre-wrap">{msg.content}</p>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-[#78716c]">
+                    <button
+                      type="button"
+                      onClick={onGoToExam}
+                      className="inline-flex items-center gap-1 transition-colors duration-200 hover:text-[#1c1917] cursor-pointer"
+                    >
+                      <ClipboardCheck className="h-3.5 w-3.5" />
+                      派去考场检验
+                    </button>
+                    {!brainPanelOpen && (
+                      <button
+                        type="button"
+                        onClick={onToggleBrainPanel}
+                        className="inline-flex items-center gap-1 transition-colors duration-200 hover:text-[#1c1917] cursor-pointer"
+                      >
+                        <Network className="h-3.5 w-3.5" />
+                        查看脑内图谱
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          {isTeaching && (
+            <div className="animate-ea-fade-up flex items-center gap-2.5 pl-1 text-xs text-[#78716c]">
+              <div className="flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1.5">
+                <span className="ea-dot-1 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                <span className="ea-dot-2 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                <span className="ea-dot-3 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+              </div>
+              <span>大脑记录官正在转录规则，{apprenticeName}正在记笔记…</span>
+            </div>
+          )}
+
+          <div ref={bottomRef} />
+        </div>
+      </div>
+
+      {/* Bottom pinned floating composer */}
+      <div className="shrink-0 bg-gradient-to-t from-[#faf6f2] via-[#faf6f2] to-transparent px-5 pt-2 pb-4">
+        <div className="mx-auto flex max-w-[720px] flex-col items-center gap-2.5">
+          {starterPrompts.length > 0 && (
+            <div className="flex w-full flex-wrap items-center gap-1.5">
+              {starterPrompts.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  disabled={isTeaching}
+                  onClick={() => {
+                    onDraftChange(chip.text);
+                    textareaRef.current?.focus();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#e7e0d9] bg-white/85 px-2.5 py-1 text-[11px] font-medium text-[#57534e] transition-all duration-200 hover:-translate-y-[0.5px] hover:border-[#cfc6bd] hover:bg-white hover:text-[#1c1917] active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3 w-3 text-[#9b938b]" />
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {renderFloatingComposer(false)}
+        </div>
+      </div>
+    </div>
+  );
+}

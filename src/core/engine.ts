@@ -1,0 +1,193 @@
+import {
+  appendMessage,
+  applyExamDiagnosis,
+  applyExtractionPatch,
+  serializeBrainForExam,
+  traceRuleOrigins,
+  type TracedOrigin,
+} from './brain/reducer.js';
+import {
+  ApprenticeChatReplySchema,
+  ApprenticeExamAnswerSchema,
+  BrainExtractionPatchSchema,
+  ExamDiagnosisSchema,
+  GeneratedQuestionListSchema,
+  type ApprenticeBrain,
+  type ApprenticeChatReply,
+  type ApprenticeExamAnswer,
+  type BrainExtractionPatch,
+  type ExamDiagnosis,
+  type ExamQuestion,
+  type TeachingMessage,
+} from './brain/schema.js';
+import {
+  formatViolationFeedback,
+  verifyExamGroundedness,
+  type GroundednessReport,
+} from './brain/verifier.js';
+import type { LLMClient } from './llm/client.js';
+import {
+  buildApprenticeExamMessages,
+  buildApprenticeTeachMessages,
+  buildExaminerDiagnosisMessages,
+  buildExtractorMessages,
+  buildQuestionGeneratorMessages,
+} from './prompts/index.js';
+
+export interface TeachTurnResult {
+  brain: ApprenticeBrain;
+  studentMessage: TeachingMessage;
+  apprenticeMessage: TeachingMessage;
+  patch: BrainExtractionPatch;
+  apprenticeReply: ApprenticeChatReply;
+}
+
+export interface ExamTurnResult {
+  brain: ApprenticeBrain;
+  answer: ApprenticeExamAnswer;
+  groundedness: GroundednessReport;
+  retriesUsed: number;
+  diagnosis: ExamDiagnosis;
+  tracedOrigins: TracedOrigin;
+}
+
+export class ApprenticeEngine {
+  private readonly llm: LLMClient;
+
+  constructor(llm: LLMClient) {
+    this.llm = llm;
+  }
+
+  /**
+   * Teaching loop:
+   * 1. Record student message
+   * 2. Run Extractor -> patch ApprenticeBrain (preserving flaws & gaps)
+   * 3. Run Apprentice (Teach mode) -> generate literal paraphrase & follow-up question
+   */
+  async teach(brain: ApprenticeBrain, studentText: string): Promise<TeachTurnResult> {
+    const step1 = appendMessage(brain, 'student', studentText);
+
+    const extractMessages = buildExtractorMessages(step1.brain, studentText);
+    const patch = await this.llm.completeJson(extractMessages, BrainExtractionPatchSchema, {
+      temperature: 0.1,
+    });
+
+    const patchedBrain = applyExtractionPatch(step1.brain, patch, step1.message.id);
+    const isolatedView = serializeBrainForExam(patchedBrain);
+
+    const teachMessages = buildApprenticeTeachMessages(isolatedView, studentText);
+    const apprenticeReply = await this.llm.completeJson(teachMessages, ApprenticeChatReplySchema, {
+      temperature: 0.4,
+    });
+
+    const step2 = appendMessage(patchedBrain, 'apprentice', apprenticeReply.reply);
+
+    return {
+      brain: step2.brain,
+      studentMessage: step1.message,
+      apprenticeMessage: step2.message,
+      patch,
+      apprenticeReply,
+    };
+  }
+
+  /**
+   * Exam loop with Two-Layer Anti-Leakage Defense:
+   * Layer 1: Isolated Brain JSON + Grounded CoT Prompt
+   * Layer 2: Deterministic code-level ID verifier + automatic strict retry on violation
+   * Followed by Examiner grading & deterministic trace-back to exact student messages.
+   */
+  async takeExam(
+    brain: ApprenticeBrain,
+    question: ExamQuestion,
+    options: { maxLeakageRetries?: number } = {}
+  ): Promise<ExamTurnResult> {
+    const maxLeakageRetries = options.maxLeakageRetries ?? 1;
+    const isolatedBrain = serializeBrainForExam(brain);
+
+    let answer!: ApprenticeExamAnswer;
+    let groundedness!: GroundednessReport;
+    let retriesUsed = 0;
+    let feedback: string | undefined;
+
+    for (let attempt = 0; attempt <= maxLeakageRetries; attempt++) {
+      const examMessages = buildApprenticeExamMessages(isolatedBrain, question.prompt, feedback);
+      answer = await this.llm.completeJson(examMessages, ApprenticeExamAnswerSchema, {
+        temperature: 0.1,
+      });
+      groundedness = verifyExamGroundedness(isolatedBrain, answer);
+
+      if (groundedness.isGrounded || attempt === maxLeakageRetries) {
+        break;
+      }
+      retriesUsed += 1;
+      feedback = formatViolationFeedback(groundedness);
+    }
+
+    const diagnosisMessages = buildExaminerDiagnosisMessages(isolatedBrain, question, answer);
+    const diagnosis = await this.llm.completeJson(diagnosisMessages, ExamDiagnosisSchema, {
+      temperature: 0.1,
+    });
+
+    // Combine Examiner's blamed IDs with groundedness-cited IDs if Examiner returned empty on wrong answer
+    const effectiveBlamedRuleIds =
+      diagnosis.blamedRuleIds.length > 0
+        ? diagnosis.blamedRuleIds
+        : !diagnosis.isCorrect
+          ? groundedness.citedRuleIds
+          : [];
+    const effectiveBlamedConceptIds =
+      diagnosis.blamedConceptIds.length > 0
+        ? diagnosis.blamedConceptIds
+        : !diagnosis.isCorrect
+          ? groundedness.citedConceptIds
+          : [];
+
+    const tracedOrigins = traceRuleOrigins(
+      brain,
+      effectiveBlamedRuleIds,
+      effectiveBlamedConceptIds
+    );
+
+    const updatedBrain = applyExamDiagnosis(
+      brain,
+      {
+        ...diagnosis,
+        blamedRuleIds: effectiveBlamedRuleIds,
+        blamedConceptIds: effectiveBlamedConceptIds,
+      },
+      groundedness.citedConceptIds
+    );
+
+    return {
+      brain: updatedBrain,
+      answer,
+      groundedness,
+      retriesUsed,
+      diagnosis: {
+        ...diagnosis,
+        blamedRuleIds: effectiveBlamedRuleIds,
+        blamedConceptIds: effectiveBlamedConceptIds,
+      },
+      tracedOrigins,
+    };
+  }
+
+  /**
+   * Generates misconception-probing exam questions from arbitrary study notes or textbook text.
+   */
+  async generateQuestions(
+    subject: string,
+    studyMaterial: string,
+    count = 3
+  ): Promise<ExamQuestion[]> {
+    const messages = buildQuestionGeneratorMessages(subject, studyMaterial, count);
+    const result = await this.llm.completeJson(messages, GeneratedQuestionListSchema, {
+      temperature: 0.4,
+    });
+    return result.questions.map((q, idx) => ({
+      ...q,
+      id: q.id || `gen_q${idx + 1}_${Date.now()}`,
+    }));
+  }
+}

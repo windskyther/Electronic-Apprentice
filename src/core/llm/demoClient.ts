@@ -1,0 +1,506 @@
+import type { z } from 'zod';
+import type { IsolatedExamBrainView } from '../brain/reducer.js';
+import type {
+  ApprenticeChatReply,
+  ApprenticeExamAnswer,
+  BrainExtractionPatch,
+  ExamDiagnosis,
+} from '../brain/schema.js';
+import type { ChatMessage } from '../prompts/index.js';
+import type { LLMClient } from './client.js';
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function extractUserBlock(content: string, startMarker: string, endMarker?: string): string {
+  const start = content.indexOf(startMarker);
+  if (start === -1) return content;
+  const sliced = content.slice(start + startMarker.length);
+  if (!endMarker) return sliced.trim();
+  const end = sliced.indexOf(endMarker);
+  return (end === -1 ? sliced : sliced.slice(0, end)).trim();
+}
+
+function tryParseEmbeddedBrain(userContent: string): IsolatedExamBrainView | null {
+  const match = /BRAIN_JSON）：\s*(\{[\s\S]*?\})\n\n/.exec(userContent);
+  if (!match?.[1]) return null;
+  try {
+    return JSON.parse(match[1]) as IsolatedExamBrainView;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Zero-API-Key interactive Demo Simulator.
+ * Allows judges and first-time users to experience the full teach -> flawed brain ->
+ * blind exam -> source traceback -> correction -> pass loop without configuring a key.
+ */
+export class DemoSimulatorClient implements LLMClient {
+  async completeJson<T>(
+    messages: ChatMessage[],
+    schema: z.ZodType<T, z.ZodTypeDef, unknown>
+  ): Promise<T> {
+    await delay(350);
+    const sys = messages[0]?.content ?? '';
+    const user = messages[1]?.content ?? '';
+
+    if (sys.includes('大脑记录官')) {
+      return schema.parse(this.simulateExtractor(user));
+    }
+    if (sys.includes('正在向你的师父')) {
+      return schema.parse(this.simulateTeachReply(user));
+    }
+    if (sys.includes('封闭世界逻辑执行器')) {
+      return schema.parse(this.simulateExamAnswer(user));
+    }
+    if (sys.includes('出题考官')) {
+      return schema.parse(this.simulateQuestionGen(user));
+    }
+    return schema.parse(this.simulateExaminer(user));
+  }
+
+  private simulateExtractor(userContent: string): BrainExtractionPatch {
+    const brain = tryParseEmbeddedBrain(userContent);
+    const teaching = extractUserBlock(userContent, '学生（师父）刚刚讲的内容：\n"""', '"""');
+    const existingRuleIds = brain?.rules.map((r) => r.id) ?? [];
+
+    // 1. Physics: Newton's 1st Law
+    if (/惯性|匀速直线|改变运动状态|摩擦力.*导致/.test(teaching)) {
+      return {
+        upsertConcepts: [
+          {
+            label: '牛顿第一定律（惯性）',
+            understanding: '合外力为零（无摩擦）时物体保持匀速直线运动或静止',
+            confidence: 0.92,
+            status: 'solid',
+          },
+          {
+            label: '力的作用',
+            understanding: '力是改变运动状态的原因，而不是维持运动的原因',
+            confidence: 0.9,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '物体在不受外力（或合外力为零、无摩擦）时，将因惯性保持匀速直线运动或静止状态永不停止',
+            condition: '合外力为零且无摩擦力',
+            relatedConceptLabels: ['牛顿第一定律（惯性）', '力的作用'],
+          },
+        ],
+        removeRuleIds: existingRuleIds,
+        upsertGaps: [],
+        resolveGapIds: (brain as unknown as { openGaps?: Array<{ id: string }> })?.openGaps?.map((g) => g.id) ?? [],
+        extractionNotes: '演示模式：已纠正为牛顿第一定律完整表述',
+      };
+    }
+
+    if (/不受力.*停|一直.*力|力.*推.*才能|慢慢停/.test(teaching)) {
+      return {
+        upsertConcepts: [
+          {
+            label: '力与运动',
+            understanding: '物体需要持续受力推着才能运动，不受力就会自己慢慢停下来',
+            confidence: 0.72,
+            status: 'vague',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '物体一旦不受外力推动，就会逐渐减速并最终停下来',
+            condition: '未说明适用边界',
+            relatedConceptLabels: ['力与运动'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [
+          {
+            question: '如果没有摩擦力（比如绝对光滑的冰面），不受力也会自己停下来吗？',
+            relatedConceptLabels: ['力与运动'],
+          },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '演示模式：忠实保留了“力维持运动”的错误直觉',
+      };
+    }
+
+    // 2. CS: Recursion
+    if (/终止条件|基准条件|base\s*case|栈溢出|收敛|if\s*判断/i.test(teaching)) {
+      return {
+        upsertConcepts: [
+          {
+            label: '递归与基准条件',
+            understanding: '递归必须包含明确的终止条件（Base Case）并向其收敛，否则会无限压栈导致栈溢出',
+            confidence: 0.92,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '递归函数缺少终止条件（Base Case）时会陷入无限调用，导致调用栈溢出（Stack Overflow）报错',
+            condition: '编写任意递归函数时',
+            relatedConceptLabels: ['递归与基准条件'],
+          },
+        ],
+        removeRuleIds: existingRuleIds,
+        upsertGaps: [],
+        resolveGapIds: (brain as unknown as { openGaps?: Array<{ id: string }> })?.openGaps?.map((g) => g.id) ?? [],
+        extractionNotes: '演示模式：已补充递归终止条件与栈溢出机制',
+      };
+    }
+
+    if (/递归|自己调用自己|fact\(n\s*-\s*1\)/.test(teaching)) {
+      return {
+        upsertConcepts: [
+          {
+            label: '递归函数',
+            understanding: '函数在内部直接调用自己就能一层层自动算出结果',
+            confidence: 0.7,
+            status: 'vague',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '只要在函数体内调用自身，程序就会自动逐层算出并返回最终结果',
+            condition: '未说明适用边界',
+            relatedConceptLabels: ['递归函数'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [
+          {
+            question: '函数一直调用自己，电脑是怎么知道什么时候该停下来的呢？',
+            relatedConceptLabels: ['递归函数'],
+          },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '演示模式：忠实记录遗漏 Base Case 的递归理解',
+      };
+    }
+
+    // 3. English: Subjunctive
+    if (/虚拟语气|事实相反|were/i.test(teaching)) {
+      return {
+        upsertConcepts: [
+          {
+            label: 'if 虚拟语气',
+            understanding: '表示与现在事实相反的假设时，从句 be 动词无论主语是谁统一用 were',
+            confidence: 0.92,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '与现在事实相反的 if 虚拟条件句中，be 动词统一使用 were（如 If I were a bird）',
+            condition: '与现在事实相反的非真实假设',
+            relatedConceptLabels: ['if 虚拟语气'],
+          },
+        ],
+        removeRuleIds: existingRuleIds,
+        upsertGaps: [],
+        resolveGapIds: (brain as unknown as { openGaps?: Array<{ id: string }> })?.openGaps?.map((g) => g.id) ?? [],
+        extractionNotes: '演示模式：已区分真实条件句与虚拟语气边界',
+      };
+    }
+
+    if (/if|主语.*I.*am|be\s*动词.*am/i.test(teaching)) {
+      return {
+        upsertConcepts: [
+          {
+            label: 'if 条件句',
+            understanding: '看到 if 且主语是 I 时，be 动词一律填 am',
+            confidence: 0.75,
+            status: 'vague',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '在 if 引导的从句中，主语是 I 时 be 动词一律填 am',
+            condition: '未说明适用边界',
+            relatedConceptLabels: ['if 条件句'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [
+          {
+            question: '如果 if 后面说的是“假如我是一只鸟”这种不可能发生的事，也填 am 吗？',
+            relatedConceptLabels: ['if 条件句'],
+          },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '演示模式：仅记录泛化的 if+I->am 规则',
+      };
+    }
+
+    // Generic fallback for any custom subject in Demo mode
+    const shortSnippet = teaching.replace(/\s+/g, ' ').slice(0, 36);
+    const label = teaching.split(/[，。！？、：\s]/).find((s) => s.length >= 2)?.slice(0, 10) || '核心概念';
+    return {
+      upsertConcepts: [
+        {
+          label,
+          understanding: teaching.slice(0, 80),
+          confidence: 0.65,
+          status: 'vague',
+        },
+      ],
+      upsertRules: [
+        {
+          statement: shortSnippet + (teaching.length > 36 ? '…' : ''),
+          condition: '未说明适用边界',
+          relatedConceptLabels: [label],
+        },
+      ],
+      removeRuleIds: [],
+      upsertGaps: [
+        {
+          question: `师父，“${label}”在极端或反例情况下也一定成立吗？适用条件是什么？`,
+          relatedConceptLabels: [label],
+        },
+      ],
+      resolveGapIds: [],
+      extractionNotes: '演示模式：通用字面抽取（接入真实模型后支持深度语义抽取）',
+    };
+  }
+
+  private simulateTeachReply(userContent: string): ApprenticeChatReply {
+    const brain = tryParseEmbeddedBrain(userContent);
+    const latestRule = brain?.rules[brain.rules.length - 1];
+    const openGap = brain?.unresolvedGaps[0];
+
+    if (openGap && latestRule) {
+      return {
+        reply: `师父，我照你说的记在小本本上了：「${latestRule.statement}」。不过我有点犯嘀咕——${openGap.question}`,
+        emotion: 'confused',
+        focusedGapId: openGap.id,
+      };
+    }
+    if (latestRule) {
+      return {
+        reply: `原来如此！我把脑子里旧的误解删掉了，重新记成了：「${latestRule.statement}」（适用条件：${latestRule.condition}）。师父，要不再派我去考场检验一下？`,
+        emotion: 'aha',
+        focusedGapId: null,
+      };
+    }
+    return {
+      reply: '师父我准备好记笔记啦，你可以先用自己的话给我讲讲核心概念！',
+      emotion: 'curious',
+      focusedGapId: null,
+    };
+  }
+
+  private simulateExamAnswer(userContent: string): ApprenticeExamAnswer {
+    const brain = tryParseEmbeddedBrain(userContent);
+    if (!brain || (brain.rules.length === 0 && brain.concepts.length === 0)) {
+      return {
+        canAnswer: false,
+        missingKnowledge: '大脑还是空的，师父还没有教过这道题涉及的任何概念和规则',
+        thoughtSteps: [],
+        finalAnswer: '师父，这块内容你还什么都没教过我呢，我现在脑子里空空的，做不出来这道题！',
+        confidence: 0,
+        emotion: 'stuck',
+      };
+    }
+
+    const rule = brain.rules[brain.rules.length - 1];
+    const concept = brain.concepts[brain.concepts.length - 1];
+    const usedRuleIds = rule ? [rule.id] : [];
+    const usedConceptIds = concept ? [concept.id] : [];
+
+    // Check if rule has corrected science vs flawed rule
+    if (rule && /不受外力.*减速|最终停下来/.test(rule.statement)) {
+      return {
+        canAnswer: true,
+        missingKnowledge: null,
+        thoughtSteps: [
+          {
+            step: `题目里冰壶推出去后不再施力，我查了师父教的规则 ${rule.id}：${rule.statement}`,
+            usedRuleIds,
+            usedConceptIds,
+            isGuess: false,
+          },
+        ],
+        finalAnswer: '冰壶脱手后不再受力推动，按照师父教的规律，它会自己慢慢减速并最终停下来！',
+        confidence: 0.88,
+        emotion: 'confident',
+      };
+    }
+
+    if (rule && /匀速直线运动/.test(rule.statement)) {
+      return {
+        canAnswer: true,
+        missingKnowledge: null,
+        thoughtSteps: [
+          {
+            step: `题目满足「${rule.condition}」，根据规则 ${rule.id}，物体因惯性不会停下`,
+            usedRuleIds,
+            usedConceptIds,
+            isGuess: false,
+          },
+        ],
+        finalAnswer: '因为冰面绝对光滑无摩擦且不再受外力，冰壶会因惯性一直保持匀速直线运动永不停止！',
+        confidence: 0.95,
+        emotion: 'confident',
+      };
+    }
+
+    if (rule && /自动逐层算出/.test(rule.statement)) {
+      return {
+        canAnswer: true,
+        missingKnowledge: null,
+        thoughtSteps: [
+          {
+            step: `根据师父教的规则 ${rule.id}，只要函数调用自己就会自动算出结果，不需要别的判断`,
+            usedRuleIds,
+            usedConceptIds,
+            isGuess: false,
+          },
+        ],
+        finalAnswer: '没问题呀！按师父教的，只要写了调用自身，fact(5) 就会自动一层层算出 120 并返回结果！',
+        confidence: 0.85,
+        emotion: 'confident',
+      };
+    }
+
+    if (rule && /栈溢出|Stack Overflow/i.test(rule.statement)) {
+      return {
+        canAnswer: true,
+        missingKnowledge: null,
+        thoughtSteps: [
+          {
+            step: `题目代码缺少 if 终止条件，套用规则 ${rule.id} 可知会无限调用自己`,
+            usedRuleIds,
+            usedConceptIds,
+            isGuess: false,
+          },
+        ],
+        finalAnswer: '因为缺少终止条件（Base Case），fact(5) 会陷入无限递归调用，最终导致调用栈溢出（Stack Overflow）崩溃！',
+        confidence: 0.95,
+        emotion: 'confident',
+      };
+    }
+
+    if (rule && /一律填\s*am/i.test(rule.statement)) {
+      return {
+        canAnswer: true,
+        missingKnowledge: null,
+        thoughtSteps: [
+          {
+            step: `句子里有 if 且主语是 I，按规则 ${rule.id} 应该填 am`,
+            usedRuleIds,
+            usedConceptIds,
+            isGuess: false,
+          },
+        ],
+        finalAnswer: '填 am！句子是 If I am a bird, I would fly across the sea.',
+        confidence: 0.9,
+        emotion: 'confident',
+      };
+    }
+
+    if (rule && /were/i.test(rule.statement)) {
+      return {
+        canAnswer: true,
+        missingKnowledge: null,
+        thoughtSteps: [
+          {
+            step: `“我是一只鸟”与现在事实相反，符合规则 ${rule.id} 的非真实虚拟条件句`,
+            usedRuleIds,
+            usedConceptIds,
+            isGuess: false,
+          },
+        ],
+        finalAnswer: '应该填 were（If I were a bird...），因为这是与现在事实相反的虚拟语气！',
+        confidence: 0.95,
+        emotion: 'confident',
+      };
+    }
+
+    return {
+      canAnswer: true,
+      missingKnowledge: null,
+      thoughtSteps: [
+        {
+          step: `按师父教的规则 ${rule?.id ?? 'r1'}（${rule?.statement ?? concept?.understanding}）直接套用推理`,
+          usedRuleIds,
+          usedConceptIds,
+          isGuess: false,
+        },
+      ],
+      finalAnswer: `按师父刚才教给我的理解来推：${rule?.statement ?? concept?.understanding}。（当前为免 Key 离线演示模式，接入真实模型后可对任意自定义学科进行深度推理）`,
+      confidence: 0.7,
+      emotion: 'unsure',
+    };
+  }
+
+  private simulateExaminer(userContent: string): ExamDiagnosis {
+    const brain = tryParseEmbeddedBrain(userContent);
+    const ruleIds = brain?.rules.map((r) => r.id) ?? [];
+    const conceptIds = brain?.concepts.map((c) => c.id) ?? [];
+    const apprenticeBlock = extractUserBlock(userContent, '徒弟的考场作答：', '请输出判卷与错因溯源 JSON');
+
+    const passed =
+      apprenticeBlock.includes('匀速直线运动永不停止') ||
+      apprenticeBlock.includes('Stack Overflow') ||
+      apprenticeBlock.includes('应该填 were');
+
+    if (apprenticeBlock.includes('"canAnswer": false')) {
+      return {
+        isCorrect: false,
+        score: 0,
+        verdict: '未作答：徒弟大脑中尚无本题所需的知识点。',
+        misconceptionSummary: '徒弟尚未学过该概念，因此如实交了白卷（零知识泄露）。',
+        blamedRuleIds: [],
+        blamedConceptIds: [],
+        suggestedTeachingHint: '请先回到「师徒听课」页面，用自己的话把核心概念和适用边界教给小悟！',
+      };
+    }
+
+    if (passed) {
+      return {
+        isCorrect: true,
+        score: 96,
+        verdict: '通关！徒弟严格依据你教过的正确规则与边界条件作答成功。',
+        misconceptionSummary: null,
+        blamedRuleIds: [],
+        blamedConceptIds: [],
+        suggestedTeachingHint: '讲得非常透彻！可以挑战下一道变式考题，或开启一个新的学科主题。',
+      };
+    }
+
+    return {
+      isCorrect: false,
+      score: 15,
+      verdict: '答错了！徒弟忠实执行了你之前讲偏或漏掉边界条件的规则。',
+      misconceptionSummary: '徒弟在脑中记下了缺少关键前提（或与科学事实相反）的规律，导致考场按字面套用翻车。',
+      blamedRuleIds: ruleIds.slice(-1),
+      blamedConceptIds: conceptIds.slice(-1),
+      suggestedTeachingHint:
+        '请点击上方溯源卡片回到你讲错/讲漏的那句话，明确指出适用边界或纠正核心因果，再重新考小悟一次！',
+    };
+  }
+
+  private simulateQuestionGen(userContent: string) {
+    const subject = extractUserBlock(userContent, '学科主题：', '\n学生提供的教材');
+    return {
+      questions: [
+        {
+          id: `demo_gen_q1_${Date.now()}`,
+          prompt: `关于「${subject || '本课题'}」，如果把题干中的默认前提条件去掉，你刚才学的结论还能直接套用吗？为什么？`,
+          referenceAnswer: '不能直接套用，必须先检查该规律成立的边界条件与隐含前提。',
+          keyPoints: ['识别隐含前提', '说明边界失效后的后果'],
+          targetMisconception: '忽略适用边界盲目套用结论',
+        },
+        {
+          id: `demo_gen_q2_${Date.now()}`,
+          prompt: `请举一个与「${subject || '本课题'}」直觉相反的典型反例，并解释为什么常见直觉会出错。`,
+          referenceAnswer: '需结合核心机制拆解日常直觉忽略的关键变量。',
+          keyPoints: ['指出核心变量', '解释因果机制'],
+          targetMisconception: '仅记住表面结论而未理解底层因果',
+        },
+      ],
+    };
+  }
+}
