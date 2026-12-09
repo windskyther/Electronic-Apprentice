@@ -31,7 +31,9 @@ import { SettingsModal } from './components/Modals/SettingsModal.js';
 import {
   isTauriRuntime,
   setDesktopAlwaysOnTop,
-  setDesktopMiniMode,
+  subscribeCrossWindowSync,
+  subscribeMiniWindowClosed,
+  toggleDesktopMiniWindow,
 } from './platform/desktop.js';
 import { PRESET_SCENARIOS } from './presets/index.js';
 import { useAppStore } from './store/useAppStore.js';
@@ -73,6 +75,7 @@ export default function App() {
     selectedQuestionId,
     draftTeachingText,
     init,
+    syncFromStorage,
     setActiveTab,
     setDraftTeachingText,
     clearError,
@@ -118,6 +121,19 @@ export default function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  useEffect(() => {
+    const unsubSync = subscribeCrossWindowSync(() => {
+      void syncFromStorage();
+    });
+    const unsubMini = subscribeMiniWindowClosed(() => {
+      setMiniMode(false);
+    });
+    return () => {
+      unsubSync();
+      unsubMini();
+    };
+  }, [syncFromStorage]);
 
   useEffect(() => {
     const handleWindowResize = () => setViewportWidth(window.innerWidth);
@@ -225,18 +241,12 @@ export default function App() {
   };
 
   const handleToggleMiniMode = async () => {
-    const next = !miniMode;
     try {
-      await setDesktopMiniMode(next);
-      setMiniMode(next);
-      setPinned(next);
-      if (next) {
-        setSidebarOpen(false);
-        setBrainPanelOpen(false);
-        setUserToggledBrain(true);
-      }
-    } catch {
-      // ignore if outside desktop runtime
+      const opened = await toggleDesktopMiniWindow(activeSession?.id);
+      setMiniMode(opened);
+    } catch (err) {
+      setImportStatus(`伴学小窗切换失败：${err instanceof Error ? err.message : String(err)}`);
+      setTimeout(() => setImportStatus(null), 4000);
     }
   };
 
@@ -427,7 +437,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleToggleMiniMode()}
-                title={miniMode ? '恢复完整窗口' : '伴学迷你窗'}
+                title={miniMode ? '关闭半透明伴学小窗' : '打开半透明伴学小窗'}
                 className={`flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 active:scale-95 cursor-pointer ${
                   miniMode
                     ? 'bg-[#1c1917] text-white'

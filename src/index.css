@@ -32,6 +32,14 @@
   }
 }
 
+html.ea-mini-window,
+html.ea-mini-window body,
+html.ea-mini-window #root {
+  background: transparent !important;
+  background-color: transparent !important;
+  overflow: hidden;
+}
+
 /* Copilot-style floating soft shadows */
 .copilot-composer-shadow {
   box-shadow:

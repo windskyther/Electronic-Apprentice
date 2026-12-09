@@ -12,7 +12,7 @@ import {
   type StudentLevel,
 } from '@core/index.js';
 import { PRESET_SCENARIOS } from '../presets/index.js';
-import { getPlatformFetch } from '../platform/desktop.js';
+import { broadcastCrossWindowSync, getPlatformFetch } from '../platform/desktop.js';
 import { DEFAULT_SETTINGS, db, type AppSettings, type ExamRecord, type StudySession } from './db.js';
 import { z } from 'zod';
 
@@ -40,7 +40,8 @@ interface AppState {
   draftTeachingText: string;
 
   // Actions
-  init: () => Promise<void>;
+  init: (preferredSessionId?: string | null) => Promise<void>;
+  syncFromStorage: () => Promise<void>;
   setActiveTab: (tab: WorkspaceTab) => void;
   setDraftTeachingText: (text: string) => void;
   clearError: () => void;
@@ -134,7 +135,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectedQuestionId: null,
   draftTeachingText: '',
 
-  init: async () => {
+  init: async (preferredSessionId) => {
     if (get().initialized) return;
     const savedSettings = (await db.settings.get('default')) ?? DEFAULT_SETTINGS;
     const rawSessions = await db.sessions.orderBy('updatedAt').reverse().toArray();
@@ -158,15 +159,42 @@ export const useAppStore = create<AppState>((set, get) => ({
       await db.sessions.bulkPut(migratedSessions);
     }
 
-    const first = sessions[0] ?? null;
-    const latestExam = first ? first.examHistory[first.examHistory.length - 1] : undefined;
+    const picked =
+      (preferredSessionId ? sessions.find((s) => s.id === preferredSessionId) : undefined) ??
+      sessions[0] ??
+      null;
+    const latestExam = picked ? picked.examHistory[picked.examHistory.length - 1] : undefined;
 
     set({
       initialized: true,
       settings: savedSettings,
       sessions,
-      activeSessionId: first?.id ?? null,
-      selectedQuestionId: first?.questions[0]?.id ?? null,
+      activeSessionId: picked?.id ?? null,
+      selectedQuestionId: picked?.questions[0]?.id ?? null,
+      activeBlamedRuleIds:
+        latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedRuleIds : [],
+      activeBlamedConceptIds:
+        latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedConceptIds : [],
+    });
+  },
+
+  syncFromStorage: async () => {
+    if (get().isTeaching || get().isExamining || get().isGeneratingQuestions) return;
+    const savedSettings = (await db.settings.get('default')) ?? DEFAULT_SETTINGS;
+    const sessions = await db.sessions.orderBy('updatedAt').reverse().toArray();
+    const currentId = get().activeSessionId;
+    const active =
+      (currentId ? sessions.find((s) => s.id === currentId) : undefined) ?? sessions[0] ?? null;
+    const latestExam = active ? active.examHistory[active.examHistory.length - 1] : undefined;
+
+    set({
+      settings: savedSettings,
+      sessions,
+      activeSessionId: active?.id ?? null,
+      selectedQuestionId:
+        active?.questions.find((q) => q.id === get().selectedQuestionId)?.id ??
+        active?.questions[0]?.id ??
+        null,
       activeBlamedRuleIds:
         latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedRuleIds : [],
       activeBlamedConceptIds:
@@ -207,6 +235,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeBlamedConceptIds: [],
       errorBanner: null,
     }));
+    void broadcastCrossWindowSync();
     return session;
   },
 
@@ -240,6 +269,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeBlamedConceptIds: [],
       errorBanner: null,
     }));
+    void broadcastCrossWindowSync();
 
     if (params.initialMessage && params.initialMessage.trim()) {
       await get().sendTeaching(params.initialMessage.trim());
@@ -324,6 +354,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeBlamedRuleIds: [],
       activeBlamedConceptIds: [],
     }));
+    void broadcastCrossWindowSync();
     return session;
   },
 
@@ -340,6 +371,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeBlamedRuleIds: [],
         activeBlamedConceptIds: [],
       });
+      void broadcastCrossWindowSync();
       return;
     }
     const nextActive = get().activeSessionId === id ? remaining[0] : remaining.find((s) => s.id === get().activeSessionId) ?? remaining[0];
@@ -348,6 +380,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeSessionId: nextActive.id,
       selectedQuestionId: nextActive.questions[0]?.id ?? null,
     });
+    void broadcastCrossWindowSync();
   },
 
   resetActiveSession: async () => {
@@ -403,6 +436,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeBlamedConceptIds: activeWasCleared ? [] : state.activeBlamedConceptIds,
       errorBanner: null,
     }));
+    void broadcastCrossWindowSync();
   },
 
   sendTeaching: async (rawText) => {
@@ -442,6 +476,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ),
         highlightedMessageId: null,
       }));
+      void broadcastCrossWindowSync();
     } catch (err) {
       set({
         draftTeachingText: text,
@@ -485,6 +520,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeBlamedRuleIds: res.diagnosis.isCorrect ? [] : res.diagnosis.blamedRuleIds,
         activeBlamedConceptIds: res.diagnosis.isCorrect ? [] : res.diagnosis.blamedConceptIds,
       }));
+      void broadcastCrossWindowSync();
       return record;
     } catch (err) {
       set({
@@ -521,6 +557,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         sessions: state.sessions.map((s) => (s.id === updated.id ? updated : s)),
         selectedQuestionId: nextQuestion.id,
       }));
+      void broadcastCrossWindowSync();
       return nextQuestion;
     } catch (err) {
       set({
@@ -545,6 +582,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       sessions: state.sessions.map((s) => (s.id === updated.id ? updated : s)),
       selectedQuestionId: question.id,
     }));
+    void broadcastCrossWindowSync();
   },
 
   selectQuestion: (questionId) => set({ selectedQuestionId: questionId }),
@@ -563,6 +601,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const next: AppSettings = { ...get().settings, ...patch, id: 'default' };
     await db.settings.put(next);
     set({ settings: next, errorBanner: null });
+    void broadcastCrossWindowSync();
   },
 
   testConnection: async ({ baseUrl, apiKey, model }) => {
@@ -641,6 +680,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeTab: 'chat',
       errorBanner: null,
     }));
+    void broadcastCrossWindowSync();
     return imported;
   },
 }));

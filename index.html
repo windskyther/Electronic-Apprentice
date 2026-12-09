@@ -5,8 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Electronic Apprentice · 电子学生</title>
+    <script>
+      if (
+        window.__EA_MINI_WINDOW__ === true ||
+        (window.__TAURI_INTERNALS__ &&
+          window.__TAURI_INTERNALS__.metadata &&
+          window.__TAURI_INTERNALS__.metadata.currentWindow &&
+          window.__TAURI_INTERNALS__.metadata.currentWindow.label === 'mini') ||
+        window.location.search.indexOf('window=mini') !== -1 ||
+        window.location.hash.indexOf('window=mini') !== -1
+      ) {
+        document.documentElement.classList.add('ea-mini-window');
+      }
+    </script>
   </head>
-  <body class="bg-[#faf6f2] text-[#1c1917] antialiased selection:bg-[#e7e0d9] selection:text-[#1c1917]">
+  <body class="text-[#1c1917] antialiased selection:bg-[#e7e0d9] selection:text-[#1c1917]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

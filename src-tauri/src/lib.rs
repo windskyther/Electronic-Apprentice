@@ -1,4 +1,7 @@
-use tauri::{LogicalPosition, LogicalSize, Size, WebviewWindow};
+use tauri::{
+    window::Color, AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
 
 #[tauri::command]
 fn set_always_on_top(window: WebviewWindow, pinned: bool) -> Result<(), String> {
@@ -8,50 +11,106 @@ fn set_always_on_top(window: WebviewWindow, pinned: bool) -> Result<(), String> 
 }
 
 #[tauri::command]
-fn set_mini_mode(window: WebviewWindow, enabled: bool) -> Result<(), String> {
-    if enabled {
-        let _ = window.unmaximize();
-        window
-            .set_min_size(Some(Size::Logical(LogicalSize::new(340.0, 480.0))))
-            .map_err(|e| format!("无法设置迷你窗最小尺寸: {e}"))?;
-        window
-            .set_size(Size::Logical(LogicalSize::new(430.0, 680.0)))
-            .map_err(|e| format!("无法调整为迷你窗尺寸: {e}"))?;
-        window
-            .set_always_on_top(true)
-            .map_err(|e| format!("无法置顶迷你窗: {e}"))?;
+async fn toggle_mini_window(
+    app: AppHandle,
+    active_session_id: Option<String>,
+) -> Result<bool, String> {
+    if let Some(existing) = app.get_webview_window("mini") {
+        existing
+            .close()
+            .map_err(|e| format!("无法关闭伴学悬浮窗: {e}"))?;
+        let _ = app.emit("ea-mini-closed", ());
+        return Ok(false);
+    }
 
-        // Dock cleanly near the right edge of the active monitor for side-by-side study
-        if let Ok(Some(monitor)) = window.current_monitor() {
+    let cleaned_session = active_session_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let serialized_session =
+        serde_json::to_string(&cleaned_session).unwrap_or_else(|_| "null".to_string());
+
+    // Inject window identity before page scripts run; keep WebviewUrl strictly "index.html"
+    // so Windows Tauri embedded asset resolver never fails on query-string paths.
+    let init_script = format!(
+        "window.__EA_MINI_WINDOW__ = true; window.__EA_MINI_SESSION_ID__ = {serialized_session};"
+    );
+
+    let mini_w = 360.0_f64;
+    let mini_h = 520.0_f64;
+
+    let mini = WebviewWindowBuilder::new(&app, "mini", WebviewUrl::App("index.html".into()))
+        .title("伴学悬浮窗")
+        .inner_size(mini_w, mini_h)
+        .min_inner_size(280.0, 360.0)
+        .resizable(true)
+        .decorations(false)
+        .transparent(true)
+        .background_color(Color(0, 0, 0, 0))
+        .shadow(false)
+        .always_on_top(true)
+        .initialization_script(&init_script)
+        .build()
+        .map_err(|e| format!("无法创建伴学悬浮窗: {e}"))?;
+
+    // Dock cleanly near the bottom-right of the active monitor
+    if let Some(main_win) = app.get_webview_window("main") {
+        if let Ok(Some(monitor)) = main_win.current_monitor() {
             let scale = monitor.scale_factor();
             let screen_w = monitor.size().width as f64 / scale;
             let screen_h = monitor.size().height as f64 / scale;
-            let pos_x = (screen_w - 430.0 - 24.0).max(16.0);
-            let pos_y = ((screen_h - 680.0) / 2.0).max(24.0);
-            let _ = window.set_position(tauri::Position::Logical(LogicalPosition::new(
+            let pos_x = (screen_w - mini_w - 28.0).max(16.0);
+            let pos_y = (screen_h - mini_h - 68.0).max(24.0);
+            let _ = mini.set_position(tauri::Position::Logical(LogicalPosition::new(
                 pos_x, pos_y,
             )));
         }
-    } else {
-        window
-            .set_always_on_top(false)
-            .map_err(|e| format!("无法取消置顶: {e}"))?;
-        window
-            .set_min_size(Some(Size::Logical(LogicalSize::new(720.0, 520.0))))
-            .map_err(|e| format!("无法恢复最小尺寸: {e}"))?;
-        window
-            .set_size(Size::Logical(LogicalSize::new(1180.0, 780.0)))
-            .map_err(|e| format!("无法恢复标准尺寸: {e}"))?;
-        let _ = window.center();
     }
+
+    let app_for_close = app.clone();
+    mini.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            let _ = app_for_close.emit("ea-mini-closed", ());
+        }
+    });
+
+    Ok(true)
+}
+
+#[tauri::command]
+async fn close_mini_window(app: AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("mini") {
+        existing
+            .close()
+            .map_err(|e| format!("无法关闭伴学悬浮窗: {e}"))?;
+    }
+    let _ = app.emit("ea-mini-closed", ());
     Ok(())
+}
+
+#[tauri::command]
+fn broadcast_sync(app: AppHandle, source_window: String) -> Result<(), String> {
+    app.emit("ea-store-sync", source_window)
+        .map_err(|e| format!("跨窗口同步广播失败: {e}"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
-        .invoke_handler(tauri::generate_handler![set_always_on_top, set_mini_mode])
+        .on_window_event(|window, event| {
+            // Closing the main window cleanly closes the companion mini window as well
+            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                if let Some(mini) = window.app_handle().get_webview_window("mini") {
+                    let _ = mini.close();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            set_always_on_top,
+            toggle_mini_window,
+            close_mini_window,
+            broadcast_sync
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Electronic Apprentice desktop app");
 }

@@ -7,6 +7,37 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+interface MiniWindowGlobals {
+  __EA_MINI_WINDOW__?: boolean;
+  __EA_MINI_SESSION_ID__?: string | null;
+  __TAURI_INTERNALS__?: {
+    metadata?: {
+      currentWindow?: {
+        label?: string;
+      };
+    };
+  };
+}
+
+export function isMiniCompanionWindow(): boolean {
+  if (typeof window === 'undefined') return false;
+  const g = window as unknown as MiniWindowGlobals;
+  if (g.__EA_MINI_WINDOW__ === true) return true;
+  if (g.__TAURI_INTERNALS__?.metadata?.currentWindow?.label === 'mini') return true;
+  if (new URLSearchParams(window.location.search).get('window') === 'mini') return true;
+  if (window.location.hash.includes('window=mini')) return true;
+  return false;
+}
+
+export function getInitialSessionParam(): string | null {
+  if (typeof window === 'undefined') return null;
+  const g = window as unknown as MiniWindowGlobals;
+  if (typeof g.__EA_MINI_SESSION_ID__ === 'string' && g.__EA_MINI_SESSION_ID__.trim()) {
+    return g.__EA_MINI_SESSION_ID__.trim();
+  }
+  return new URLSearchParams(window.location.search).get('session');
+}
+
 /**
  * Returns Tauri's native Rust HTTP fetch when running inside the Windows desktop app
  * (eliminating all browser CORS restrictions), falling back to standard fetch on Web.
@@ -29,11 +60,117 @@ export async function setDesktopAlwaysOnTop(pinned: boolean): Promise<boolean> {
   return true;
 }
 
-export async function setDesktopMiniMode(enabled: boolean): Promise<boolean> {
+/**
+ * Toggles the dedicated translucent floating Mini Companion window.
+ * Returns true if the mini window was opened, false if it was closed.
+ */
+export async function toggleDesktopMiniWindow(
+  activeSessionId?: string | null
+): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('set_mini_mode', { enabled });
-  return true;
+  return invoke<boolean>('toggle_mini_window', {
+    activeSessionId: activeSessionId ?? null,
+  });
+}
+
+export async function closeDesktopMiniWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.close();
+    return;
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('close_mini_window');
+}
+
+export async function startCurrentWindowDrag(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().startDragging();
+}
+
+const SYNC_CHANNEL_NAME = 'ea-cross-window-sync';
+const WINDOW_INSTANCE_ID = `win_${Math.random().toString(36).slice(2, 10)}`;
+
+export async function broadcastCrossWindowSync(): Promise<void> {
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      ch.postMessage({ source: WINDOW_INSTANCE_ID, ts: Date.now() });
+      ch.close();
+    } catch {
+      // ignore channel errors
+    }
+  }
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('broadcast_sync', { sourceWindow: WINDOW_INSTANCE_ID });
+    } catch {
+      // ignore if outside desktop runtime
+    }
+  }
+}
+
+export function subscribeCrossWindowSync(onSync: () => void): () => void {
+  const cleanups: Array<() => void> = [];
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      ch.onmessage = (event: MessageEvent<{ source?: string }>) => {
+        if (event.data?.source !== WINDOW_INSTANCE_ID) {
+          onSync();
+        }
+      };
+      cleanups.push(() => ch.close());
+    } catch {
+      // ignore
+    }
+  }
+
+  let disposed = false;
+  if (isTauriRuntime()) {
+    void import('@tauri-apps/api/event').then(async ({ listen }) => {
+      if (disposed) return;
+      const unlisten = await listen<string>('ea-store-sync', (event) => {
+        if (event.payload !== WINDOW_INSTANCE_ID) {
+          onSync();
+        }
+      });
+      if (disposed) {
+        unlisten();
+      } else {
+        cleanups.push(unlisten);
+      }
+    });
+  }
+
+  const onFocus = () => onSync();
+  window.addEventListener('focus', onFocus);
+  cleanups.push(() => window.removeEventListener('focus', onFocus));
+
+  return () => {
+    disposed = true;
+    for (const fn of cleanups) fn();
+  };
+}
+
+export function subscribeMiniWindowClosed(onClosed: () => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let unlistenFn: (() => void) | null = null;
+  void import('@tauri-apps/api/event').then(async ({ listen }) => {
+    if (disposed) return;
+    unlistenFn = await listen('ea-mini-closed', () => onClosed());
+    if (disposed && unlistenFn) {
+      unlistenFn();
+    }
+  });
+  return () => {
+    disposed = true;
+    if (unlistenFn) unlistenFn();
+  };
 }
 
 export interface OllamaDetectResult {
