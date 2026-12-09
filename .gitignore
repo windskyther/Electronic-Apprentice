@@ -15,10 +15,9 @@ desktop/src-tauri/gen/schemas/
 src-tauri/target/
 src-tauri/gen/schemas/
 
-# Local-only evaluation suite & competition defense materials
+# Local-only docs, evaluation suite & competition defense materials
+docs/
 eval/
-docs/COMPETITION_REPORT.md
-docs/DEMO_SCRIPT.md
 
 # Logs & OS
 *.log

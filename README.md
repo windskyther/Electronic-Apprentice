@@ -65,7 +65,6 @@ Electronic-Apprentice/
 │   └── tests/          # 核心引擎单元测试
 ├── desktop/            # Windows 桌面端（Tauri 2 Rust 壳层、原生 HTTP 与独立悬浮窗）
 │   └── src-tauri/
-├── docs/               # 架构说明文档
 └── package.json        # 根目录统一依赖与快捷脚本
 ```
 
