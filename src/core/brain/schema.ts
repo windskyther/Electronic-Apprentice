@@ -110,6 +110,9 @@ export type NodeStatus = z.infer<typeof NodeStatusSchema>;
 export const StudentLevelSchema = z.enum(['beginner', 'intermediate', 'advanced']);
 export type StudentLevel = z.infer<typeof StudentLevelSchema>;
 
+export const SessionModeSchema = z.enum(['structured', 'freetalk']);
+export type SessionMode = z.infer<typeof SessionModeSchema>;
+
 export const NodeOriginSchema = z.enum(['taught', 'foundation']);
 export type NodeOrigin = z.infer<typeof NodeOriginSchema>;
 
@@ -169,6 +172,7 @@ export const ApprenticeBrainSchema = z.object({
   subject: z.string().min(1),
   apprenticeName: z.string().min(1).default('小悟'),
   studentLevel: StudentLevelSchema.default('beginner'),
+  sessionMode: SessionModeSchema.default('structured'),
   concepts: z.array(ConceptNodeSchema).default([]),
   rules: z.array(LearnedRuleSchema).default([]),
   gaps: z.array(KnowledgeGapSchema).default([]),
@@ -212,6 +216,7 @@ export const BrainExtractionPatchSchema = z.object({
     })
   ),
   resolveGapIds: resilientStringArray(),
+  suggestedTitle: nullableString().optional(),
   extractionNotes: nullishString(''),
 });
 export type BrainExtractionPatch = z.infer<typeof BrainExtractionPatchSchema>;

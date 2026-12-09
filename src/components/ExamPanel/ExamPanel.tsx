@@ -6,6 +6,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import type { ExamQuestion } from '@core/index.js';
 import type { ExamRecord } from '../../store/db.js';
@@ -16,8 +17,11 @@ interface ExamPanelProps {
   selectedQuestionId: string | null;
   examHistory: ExamRecord[];
   isExamining: boolean;
+  isGeneratingQuestions?: boolean;
+  hasBrainKnowledge?: boolean;
   onSelectQuestion: (id: string) => void;
   onRunExam: (question: ExamQuestion) => void;
+  onGenerateFromBrain?: () => void;
   onAddCustomQuestion: (question: ExamQuestion) => void;
   onTraceMessage: (msgId: string) => void;
   onHighlightNode: (nodeId: string) => void;
@@ -30,8 +34,11 @@ export function ExamPanel({
   selectedQuestionId,
   examHistory,
   isExamining,
+  isGeneratingQuestions = false,
+  hasBrainKnowledge = false,
   onSelectQuestion,
   onRunExam,
+  onGenerateFromBrain,
   onAddCustomQuestion,
   onTraceMessage,
   onHighlightNode,
@@ -96,6 +103,22 @@ export function ExamPanel({
               );
             })}
 
+            {onGenerateFromBrain && (
+              <button
+                type="button"
+                disabled={!hasBrainKnowledge || isGeneratingQuestions || isExamining}
+                onClick={onGenerateFromBrain}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-3 py-1.5 text-xs font-medium text-[#1c1917] copilot-card-shadow transition-all duration-200 hover:border-[#1c1917] active:scale-[0.97] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {isGeneratingQuestions ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {isGeneratingQuestions ? '出题中…' : '现出一题'}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setShowAddForm((v) => !v)}
@@ -143,6 +166,50 @@ export function ExamPanel({
               </button>
             </div>
           </form>
+        )}
+
+        {/* Empty Question Bank State (typical for fresh Free-Talk sessions) */}
+        {!selectedQuestion && (
+          <div className="animate-ea-fade-up rounded-2xl border border-[#e7e0d9] bg-white px-6 py-10 text-center copilot-card-shadow">
+            <p className="text-sm font-medium text-[#1c1917]">
+              {hasBrainKnowledge ? '按当前聊过的内容现出一道陷阱题' : '先回去聊几句再出题'}
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              {hasBrainKnowledge && onGenerateFromBrain ? (
+                <button
+                  type="button"
+                  disabled={isGeneratingQuestions}
+                  onClick={onGenerateFromBrain}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1c1917] px-5 py-2 text-xs font-medium text-white transition-all duration-200 hover:bg-[#332e2b] active:scale-[0.97] disabled:opacity-50 cursor-pointer"
+                >
+                  {isGeneratingQuestions ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  {isGeneratingQuestions ? '生成考题中…' : '现出一题'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onBackToTeach}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1c1917] px-5 py-2 text-xs font-medium text-white transition-all duration-200 hover:bg-[#332e2b] active:scale-[0.97] cursor-pointer"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  回去开聊
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowAddForm(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-4 py-2 text-xs font-medium text-[#44403c] transition-colors hover:border-[#1c1917] hover:text-[#1c1917] cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                自定义出题
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Selected Question Block */}

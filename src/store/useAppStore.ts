@@ -47,6 +47,10 @@ interface AppState {
 
   selectSession: (id: string) => void;
   createSessionFromPreset: (presetId: string, studentLevel?: StudentLevel) => Promise<StudySession>;
+  createFreeTalkSession: (params?: {
+    apprenticeName?: string;
+    initialMessage?: string;
+  }) => Promise<StudySession>;
   createCustomSession: (params: {
     subject: string;
     apprenticeName: string;
@@ -59,6 +63,7 @@ interface AppState {
 
   sendTeaching: (text: string) => Promise<void>;
   runExam: (question: ExamQuestion) => Promise<ExamRecord | null>;
+  generateExamQuestionFromBrain: () => Promise<ExamQuestion | null>;
   addCustomQuestion: (question: ExamQuestion) => Promise<void>;
   selectQuestion: (questionId: string) => void;
 
@@ -205,6 +210,43 @@ export const useAppStore = create<AppState>((set, get) => ({
     return session;
   },
 
+  createFreeTalkSession: async (params = {}) => {
+    const trimmedName = params.apprenticeName?.trim() || '小悟';
+    const now = Date.now();
+    const id = `sess_ft_${now}_${Math.random().toString(36).slice(2, 6)}`;
+    const brain = createEmptyBrain('自由漫谈', trimmedName, id, 'intermediate', 'freetalk');
+    const session: StudySession = {
+      id,
+      title: '自由漫谈',
+      mode: 'freetalk',
+      presetId: null,
+      brain,
+      questions: [],
+      examHistory: [],
+      lastEmotion: 'curious',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await db.sessions.put(session);
+    set((state) => ({
+      sessions: [session, ...state.sessions],
+      activeSessionId: session.id,
+      selectedQuestionId: null,
+      activeTab: 'chat',
+      highlightedMessageId: null,
+      highlightedNodeId: null,
+      activeBlamedRuleIds: [],
+      activeBlamedConceptIds: [],
+      errorBanner: null,
+    }));
+
+    if (params.initialMessage && params.initialMessage.trim()) {
+      await get().sendTeaching(params.initialMessage.trim());
+    }
+    return get().sessions.find((s) => s.id === id) ?? session;
+  },
+
   createCustomSession: async ({ subject, apprenticeName, studentLevel, studyNotes }) => {
     const trimmedSubject = subject.trim() || '自定义学科课题';
     const trimmedName = apprenticeName.trim() || '小悟';
@@ -322,7 +364,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextSessions = get().sessions.map((s) => {
       if (!idSet.has(s.id)) return s;
       const level = s.brain.studentLevel ?? 'beginner';
-      let freshBrain = createEmptyBrain(s.brain.subject, s.brain.apprenticeName, s.id, level);
+      const sessionMode = s.brain.sessionMode ?? s.mode ?? 'structured';
+      const resetSubject = sessionMode === 'freetalk' ? '自由漫谈' : s.brain.subject;
+      let freshBrain = createEmptyBrain(resetSubject, s.brain.apprenticeName, s.id, level, sessionMode);
       if (s.presetId && level !== 'beginner') {
         const preset = PRESET_SCENARIOS.find((p) => p.id === s.presetId);
         if (preset) {
@@ -337,7 +381,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       const cleared: StudySession = {
         ...s,
+        title: sessionMode === 'freetalk' ? '自由漫谈' : s.title,
         brain: freshBrain,
+        questions: sessionMode === 'freetalk' ? [] : s.questions,
         examHistory: [],
         lastEmotion: 'curious',
         updatedAt: now,
@@ -368,8 +414,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const engine = new ApprenticeEngine(buildClient(get().settings));
       const res = await engine.teach(active.brain, text);
+      const nextTitle =
+        res.brain.sessionMode === 'freetalk' &&
+        res.brain.subject &&
+        res.brain.subject !== '自由漫谈'
+          ? res.brain.subject
+          : active.title;
       const updated: StudySession = {
         ...active,
+        title: nextTitle,
         brain: res.brain,
         lastEmotion: res.apprenticeReply.emotion,
         updatedAt: Date.now(),
@@ -440,6 +493,42 @@ export const useAppStore = create<AppState>((set, get) => ({
       return null;
     } finally {
       set({ isExamining: false });
+    }
+  },
+
+  generateExamQuestionFromBrain: async () => {
+    const active = get().sessions.find((s) => s.id === get().activeSessionId);
+    if (!active || get().isGeneratingQuestions || get().isExamining) return null;
+    if (active.brain.concepts.length === 0 && active.brain.rules.length === 0) {
+      set({ errorBanner: '请先在对话里聊几句，再按当前内容现出考题。' });
+      return null;
+    }
+
+    set({ isGeneratingQuestions: true, errorBanner: null });
+    try {
+      const engine = new ApprenticeEngine(buildClient(get().settings));
+      const generated = await engine.generateQuestionsFromBrain(active.brain, 1);
+      const nextQuestion = generated[0];
+      if (!nextQuestion) return null;
+
+      const updated: StudySession = {
+        ...active,
+        questions: [...active.questions, nextQuestion],
+        updatedAt: Date.now(),
+      };
+      await db.sessions.put(updated);
+      set((state) => ({
+        sessions: state.sessions.map((s) => (s.id === updated.id ? updated : s)),
+        selectedQuestionId: nextQuestion.id,
+      }));
+      return nextQuestion;
+    } catch (err) {
+      set({
+        errorBanner: `现出考题失败：${err instanceof Error ? err.message : String(err)}`,
+      });
+      return null;
+    } finally {
+      set({ isGeneratingQuestions: false });
     }
   },
 

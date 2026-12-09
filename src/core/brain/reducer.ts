@@ -6,6 +6,7 @@ import type {
   KnowledgeGap,
   LearnedRule,
   NodeOrigin,
+  SessionMode,
   StudentLevel,
   TeachingMessage,
 } from './schema.js';
@@ -34,13 +35,15 @@ export function createEmptyBrain(
   subject: string,
   apprenticeName = '小悟',
   id?: string,
-  studentLevel: StudentLevel = 'beginner'
+  studentLevel: StudentLevel = 'beginner',
+  sessionMode: SessionMode = 'structured'
 ): ApprenticeBrain {
   return {
     id: id ?? `brain_${Date.now()}`,
     subject: subject.trim(),
     apprenticeName: apprenticeName.trim() || '小悟',
     studentLevel,
+    sessionMode,
     concepts: [],
     rules: [],
     gaps: [],
@@ -312,8 +315,17 @@ export function applyExtractionPatch(
     }
   }
 
+  const shouldAutoTitle =
+    brain.sessionMode === 'freetalk' &&
+    (!brain.subject || brain.subject === '自由漫谈') &&
+    Boolean(patch.suggestedTitle && patch.suggestedTitle.trim().length >= 2);
+  const nextSubject = shouldAutoTitle
+    ? patch.suggestedTitle!.trim().slice(0, 24)
+    : brain.subject;
+
   const nextBrain: ApprenticeBrain = {
     ...brain,
+    subject: nextSubject,
     concepts,
     rules,
     gaps,
@@ -403,6 +415,7 @@ export interface IsolatedExamBrainView {
   subject: string;
   apprenticeName: string;
   studentLevel: StudentLevel;
+  sessionMode: SessionMode;
   concepts: Array<{
     id: string;
     label: string;
@@ -428,6 +441,7 @@ export function serializeBrainForExam(brain: ApprenticeBrain): IsolatedExamBrain
     subject: brain.subject,
     apprenticeName: brain.apprenticeName,
     studentLevel: brain.studentLevel ?? 'beginner',
+    sessionMode: brain.sessionMode ?? 'structured',
     concepts: brain.concepts.map((c) => ({
       id: c.id,
       label: c.label,

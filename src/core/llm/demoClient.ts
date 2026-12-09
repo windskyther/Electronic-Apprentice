@@ -50,10 +50,21 @@ export class DemoSimulatorClient implements LLMClient {
       return schema.parse(this.simulateFoundationSeed(user));
     }
     if (sys.includes('大脑记录官')) {
-      return schema.parse(this.simulateExtractor(user));
+      const isFreeTalk = sys.includes('自由漫谈');
+      const patch = this.simulateExtractor(user, isFreeTalk);
+      const brain = tryParseEmbeddedBrain(user);
+      if (
+        isFreeTalk &&
+        (!brain?.subject || brain.subject === '自由漫谈') &&
+        !patch.suggestedTitle &&
+        patch.upsertConcepts.length > 0
+      ) {
+        patch.suggestedTitle = patch.upsertConcepts[0].label.slice(0, 14);
+      }
+      return schema.parse(patch);
     }
-    if (sys.includes('正在跟老师学')) {
-      return schema.parse(this.simulateTeachReply(user));
+    if (sys.includes('正在跟老师学') || sys.includes('正在自由漫谈模式里')) {
+      return schema.parse(this.simulateTeachReply(user, sys.includes('自由漫谈')));
     }
     if (sys.includes('封闭世界逻辑执行器')) {
       return schema.parse(this.simulateExamAnswer(user));
@@ -130,10 +141,40 @@ export class DemoSimulatorClient implements LLMClient {
     };
   }
 
-  private simulateExtractor(userContent: string): BrainExtractionPatch {
+  private simulateExtractor(userContent: string, isFreeTalk = false): BrainExtractionPatch {
     const brain = tryParseEmbeddedBrain(userContent);
-    const teaching = extractUserBlock(userContent, '老师刚刚讲的内容：\n"""', '"""');
+    const teaching = userContent.includes('老师刚刚聊的内容：')
+      ? extractUserBlock(userContent, '老师刚刚聊的内容：\n"""', '"""')
+      : extractUserBlock(userContent, '老师刚刚讲的内容：\n"""', '"""');
     const existingRuleIds = brain?.rules.map((r) => r.id) ?? [];
+
+    // Free-talk noise filter: pure chitchat / short acknowledgement skips graph noise
+    if (
+      isFreeTalk &&
+      teaching.trim().length <= 14 &&
+      /^(你好|嗨|哈喽|hi|hello|哈哈|对对对|没错|是的|嗯嗯|好的|行|可以|对呀|差不多)/i.test(
+        teaching.trim()
+      )
+    ) {
+      return {
+        upsertConcepts: [],
+        upsertRules: [],
+        removeRuleIds: [],
+        upsertGaps: [],
+        resolveGapIds: [],
+        suggestedTitle: null,
+        extractionNotes: '自由漫谈演示：静默跳过寒暄',
+      };
+    }
+
+    const autoTitle =
+      isFreeTalk && (!brain?.subject || brain.subject === '自由漫谈')
+        ? teaching
+            .replace(/[，。！？、：\s""'']+/g, ' ')
+            .trim()
+            .split(' ')[0]
+            ?.slice(0, 12) || '自由漫谈'
+        : null;
 
     // 1. Physics: Newton's 1st Law
     if (/惯性|匀速直线|改变运动状态|摩擦力.*导致/.test(teaching)) {
@@ -330,14 +371,40 @@ export class DemoSimulatorClient implements LLMClient {
         },
       ],
       resolveGapIds: [],
+      suggestedTitle: autoTitle,
       extractionNotes: '演示模式：通用字面抽取（接入真实模型后支持深度语义抽取）',
     };
   }
 
-  private simulateTeachReply(userContent: string): ApprenticeChatReply {
+  private simulateTeachReply(userContent: string, isFreeTalk = false): ApprenticeChatReply {
     const brain = tryParseEmbeddedBrain(userContent);
     const latestRule = brain?.rules[brain.rules.length - 1];
     const openGap = brain?.unresolvedGaps[0];
+
+    if (isFreeTalk) {
+      if (openGap && latestRule) {
+        return {
+          reply: `哇有点意思！等等，照你刚才说的这么推下去的话——${openGap.question}`,
+          emotion: 'curious',
+          focusedGapId: openGap.id,
+          readyForExam: false,
+        };
+      }
+      if (latestRule) {
+        return {
+          reply: `哦——经你这么一说画面感一下子就出来了！原来关键在「${latestRule.condition}」，感觉这部分顺了不少，待会要不随手考我一题试试？`,
+          emotion: 'aha',
+          focusedGapId: null,
+          readyForExam: true,
+        };
+      }
+      return {
+        reply: '哈哈我在听呢！刚看懂什么有意思的东西啦？随口给我讲讲呗。',
+        emotion: 'curious',
+        focusedGapId: null,
+        readyForExam: false,
+      };
+    }
 
     if (openGap && latestRule) {
       return {
@@ -555,6 +622,23 @@ export class DemoSimulatorClient implements LLMClient {
   }
 
   private simulateQuestionGen(userContent: string) {
+    if (userContent.includes('当前脑内图谱（BRAIN_JSON）')) {
+      const brain = tryParseEmbeddedBrain(userContent);
+      const topConcept = brain?.concepts[brain.concepts.length - 1]?.label ?? brain?.subject ?? '刚才聊的概念';
+      const topRule = brain?.rules[brain.rules.length - 1];
+      return {
+        questions: [
+          {
+            id: `live_q1_${Date.now()}`,
+            prompt: `结合刚才聊到的「${topConcept}」，如果在真实场景里去掉默认前提，你刚才记住的规律（${topRule?.statement.slice(0, 24) ?? topConcept}）还成立吗？为什么？`,
+            referenceAnswer: '需要严格核对核心前提与边界条件，脱离前提直接套用会导致错误结论。',
+            keyPoints: ['准确运用核心机制', '识别并说明适用边界'],
+            targetMisconception: '忽略隐含前提条件直接机械套用',
+          },
+        ],
+      };
+    }
+
     const subject = extractUserBlock(userContent, '学科主题：', '\n老师提供的教材');
     return {
       questions: [

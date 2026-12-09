@@ -448,4 +448,32 @@ describe('ApprenticeEngine two-layer defense & retry flow', () => {
     expect(seeded.concepts.every((c) => c.origin === 'foundation')).toBe(true);
     expect(seeded.concepts.every((c) => c.sourceMessageIds.length === 0)).toBe(true);
   });
+
+  it('supports Free-Talk mode: chitchat noise skip, silent auto-title, and on-demand brain exam generation', async () => {
+    const engine = new ApprenticeEngine(new DemoSimulatorClient());
+    let brain = createEmptyBrain('自由漫谈', '小悟', 'ft_1', 'intermediate', 'freetalk');
+    expect(brain.sessionMode).toBe('freetalk');
+
+    // 1. Pure chitchat should NOT pollute the explicit brain graph or overwrite placeholder title
+    const hiTurn = await engine.teach(brain, '哈喽你好呀');
+    brain = hiTurn.brain;
+    expect(brain.concepts).toHaveLength(0);
+    expect(brain.rules).toHaveLength(0);
+    expect(brain.subject).toBe('自由漫谈');
+
+    // 2. Substantive casual sharing silently builds concepts and auto-titles the session
+    const shareTurn = await engine.teach(
+      brain,
+      '我刚看懂自注意力机制，其实就是让句子里每个词自己去算和其他词的相关度权重。'
+    );
+    brain = shareTurn.brain;
+    expect(brain.concepts.length).toBeGreaterThan(0);
+    expect(brain.subject).not.toBe('自由漫谈');
+    expect(brain.masteryScore).toBeGreaterThan(0);
+
+    // 3. On-demand exam generation directly from Brain JSON (no pre-imported notes)
+    const liveQuestions = await engine.generateQuestionsFromBrain(brain, 1);
+    expect(liveQuestions).toHaveLength(1);
+    expect(liveQuestions[0].prompt.length).toBeGreaterThan(5);
+  });
 });

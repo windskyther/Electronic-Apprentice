@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowUp,
   ClipboardCheck,
   Download,
+  Loader2,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -76,11 +78,13 @@ export default function App() {
     clearError,
     selectSession,
     createSessionFromPreset,
+    createFreeTalkSession,
     createCustomSession,
     deleteSession,
     resetSessionsByIds,
     sendTeaching,
     runExam,
+    generateExamQuestionFromBrain,
     addCustomQuestion,
     selectQuestion,
     focusMessage,
@@ -102,6 +106,7 @@ export default function App() {
   const [isResizingBrain, setIsResizingBrain] = useState(false);
   const [brainResizeTick, setBrainResizeTick] = useState(0);
   const [newModalOpen, setNewModalOpen] = useState(false);
+  const [landingDraft, setLandingDraft] = useState('');
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
@@ -194,12 +199,15 @@ export default function App() {
       (activeSession.brain.concepts.length > 0 || activeSession.brain.rules.length > 0)
   );
 
-  // Auto-open Brain Inspector smoothly once nodes appear (unless user manually toggled it)
+  const isFreeTalkActive = (activeSession?.brain.sessionMode ?? activeSession?.mode) === 'freetalk';
+
+  // Auto-open Brain Inspector smoothly once nodes appear in structured sessions
+  // (in Free-Talk mode, keep the brain graph quietly recording in background until opened)
   useEffect(() => {
-    if (!userToggledBrain && hasBrainContent) {
+    if (!userToggledBrain && hasBrainContent && !isFreeTalkActive) {
       setBrainPanelOpen(true);
     }
-  }, [hasBrainContent, userToggledBrain]);
+  }, [hasBrainContent, userToggledBrain, isFreeTalkActive]);
 
   const toggleBrainPanel = () => {
     setUserToggledBrain(true);
@@ -469,13 +477,22 @@ export default function App() {
         >
           <div className="flex items-center justify-between border-b border-[#e7e0d9] px-4 py-3.5">
             <span className="text-xs font-semibold text-[#1c1917]">学习课题</span>
-            <button
-              type="button"
-              onClick={() => setNewModalOpen(true)}
-              className="text-xs font-medium text-[#6e6760] transition-colors hover:text-[#1c1917] cursor-pointer"
-            >
-              + 新建
-            </button>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => void createFreeTalkSession()}
+                className="text-xs font-medium text-[#6e6760] transition-colors hover:text-[#1c1917] cursor-pointer"
+              >
+                + 漫谈
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewModalOpen(true)}
+                className="text-xs font-medium text-[#6e6760] transition-colors hover:text-[#1c1917] cursor-pointer"
+              >
+                + 课题
+              </button>
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-2 space-y-1">
@@ -484,6 +501,7 @@ export default function App() {
             ) : (
               sessions.map((s) => {
                 const active = s.id === activeSession?.id;
+                const isFreeTalk = (s.brain.sessionMode ?? s.mode) === 'freetalk';
                 return (
                   <div
                     key={s.id}
@@ -495,7 +513,14 @@ export default function App() {
                     }`}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-medium">{s.title}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-medium">{s.title}</span>
+                        {isFreeTalk && (
+                          <span className="shrink-0 rounded bg-[#ece6df] px-1 py-0.5 text-[9px] font-medium text-[#6e6760]">
+                            漫谈
+                          </span>
+                        )}
+                      </div>
                       <div className="mt-0.5 font-mono text-[10px] text-[#9b938b]">
                         概念 {s.brain.concepts.length} · 掌握 {s.brain.masteryScore}%
                       </div>
@@ -554,28 +579,71 @@ export default function App() {
           </div>
         )}
 
-        {/* Active Center Workspace or Zero-Topic Landing */}
+        {/* Active Center Workspace or Zero-Setup Free-Talk Landing */}
         {!activeSession ? (
           <div className="animate-ea-fade-up flex min-h-0 flex-1 flex-col items-center justify-center px-6">
-            <div className="mb-4 animate-ea-float">
+            <div className="mb-3 animate-ea-float">
               <ApprenticeMark emotion="curious" stage="blank" size={56} />
             </div>
-            <h2 className="text-xl font-semibold tracking-tight text-[#1c1917]">
-              还没有学习课题
+            <h2 className="mb-7 text-center text-2xl font-semibold tracking-tight text-[#1c1917]">
+              想聊点什么？
             </h2>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const text = landingDraft.trim();
+                if (!text || isTeaching) return;
+                setLandingDraft('');
+                void createFreeTalkSession({ initialMessage: text });
+              }}
+              className="w-full max-w-[640px] rounded-[24px] bg-white px-4 pt-3.5 pb-3 copilot-composer-shadow"
+            >
+              <textarea
+                value={landingDraft}
+                onChange={(e) => setLandingDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    const text = landingDraft.trim();
+                    if (!text || isTeaching) return;
+                    setLandingDraft('');
+                    void createFreeTalkSession({ initialMessage: text });
+                  }
+                }}
+                placeholder="随口讲讲刚弄懂的概念，直接开聊…"
+                rows={2}
+                disabled={isTeaching}
+                className="w-full resize-none bg-transparent px-1 text-[15px] leading-relaxed text-[#1c1917] placeholder:text-[#9b938b] focus:outline-none disabled:opacity-60"
+              />
+              <div className="mt-2.5 flex items-center justify-between gap-2">
+                <span className="rounded-full bg-[#f3eeea] px-2.5 py-1 text-[11px] font-medium text-[#57534e]">
+                  自由漫谈
+                </span>
+                <button
+                  type="submit"
+                  disabled={!landingDraft.trim() || isTeaching}
+                  title="开始漫谈（Enter）"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all duration-200 hover:bg-[#332e2b] active:scale-90 disabled:cursor-not-allowed disabled:bg-[#e7e0d9] disabled:text-[#a8a29e] cursor-pointer"
+                >
+                  {isTeaching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+                </button>
+              </div>
+            </form>
+
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setNewModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#1c1917] px-5 py-2.5 text-xs font-medium text-white transition-all duration-200 hover:bg-[#332e2b] active:scale-[0.97] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-4 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:border-[#cfc6bd] hover:text-[#1c1917] active:scale-[0.97] cursor-pointer"
               >
                 <SquarePen className="h-3.5 w-3.5" />
-                新建课题
+                新建精讲课题
               </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-5 py-2.5 text-xs font-medium text-[#1c1917] copilot-card-shadow transition-all duration-200 hover:border-[#cfc6bd] active:scale-[0.97] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-4 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:border-[#cfc6bd] hover:text-[#1c1917] active:scale-[0.97] cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5" />
                 导入档案
@@ -587,6 +655,7 @@ export default function App() {
             {activeTab === 'chat' ? (
               <ChatPanel
                 sessionId={activeSession.id}
+                sessionMode={activeSession.brain.sessionMode ?? activeSession.mode ?? 'structured'}
                 apprenticeName={activeSession.brain.apprenticeName}
                 emotion={activeSession.lastEmotion}
                 knowledgeStage={knowledgeStage}
@@ -616,8 +685,11 @@ export default function App() {
                 selectedQuestionId={selectedQuestionId}
                 examHistory={activeSession.examHistory}
                 isExamining={isExamining}
+                isGeneratingQuestions={isGeneratingQuestions}
+                hasBrainKnowledge={hasBrainContent}
                 onSelectQuestion={selectQuestion}
                 onRunExam={(q) => void runExam(q)}
+                onGenerateFromBrain={() => void generateExamQuestionFromBrain()}
                 onAddCustomQuestion={(q) => void addCustomQuestion(q)}
                 onTraceMessage={(msgId) => focusMessage(msgId)}
                 onHighlightNode={(nodeId) => {
@@ -710,6 +782,9 @@ export default function App() {
         open={newModalOpen}
         isGenerating={isGeneratingQuestions}
         onClose={() => setNewModalOpen(false)}
+        onStartFreeTalk={async (params) => {
+          await createFreeTalkSession(params);
+        }}
         onSelectPreset={async (presetId, studentLevel) => {
           await createSessionFromPreset(presetId, studentLevel);
         }}

@@ -4,6 +4,7 @@ import type {
   ApprenticeExamAnswer,
   ExamQuestion,
   StudentLevel,
+  TeachingMessage,
 } from '../brain/schema.js';
 
 export interface ChatMessage {
@@ -79,9 +80,12 @@ export function buildExtractorMessages(
   brain: ApprenticeBrain,
   studentMessage: string
 ): ChatMessage[] {
+  const isFreeTalk = brain.sessionMode === 'freetalk';
+  const needsAutoTitle = isFreeTalk && (!brain.subject || brain.subject === '自由漫谈');
   const currentBrainSummary = {
     subject: brain.subject,
     studentLevel: brain.studentLevel ?? 'beginner',
+    sessionMode: brain.sessionMode ?? 'structured',
     concepts: brain.concepts.map((c) => ({
       id: c.id,
       label: c.label,
@@ -100,6 +104,71 @@ export function buildExtractorMessages(
       question: g.question,
     })),
   };
+
+  if (isFreeTalk) {
+    return [
+      {
+        role: 'system',
+        content: `你是「电子学生」自由漫谈模式的静默大脑记录官（Extractor）。对方正用随口聊天的方式跟你分享他刚理解的知识点，你要把里面**真正有信息量的概念和规律**静默沉淀成 JSON 补丁。
+
+## 自由漫谈记录铁律
+1. **寒暄降噪（极重要！）**：如果对方这句只是随口寒暄、附和或过渡（例如“哈哈对的”“差不多就这意思”“嗯嗯”“厉害吧”），**请直接返回空的 \`upsertConcepts: []\`、\`upsertRules: []\`、\`upsertGaps: []\`**，不要硬拆出零碎废词节点！
+2. **忠实保留误区，严禁偷偷纠错**：如果对方口头讲偏了或漏了前提，必须原样记下，绝不能替他改成教科书标准答案。
+3. **允许话题自然延展，克制生题**：允许概念跨主题自然生长并关联；只有当对方讲的逻辑里真的存在明显跳步、含糊或反直觉漏洞时，才记入 \`upsertGaps\`（每轮最多 1 条，总数不超过 3 条；没有明显漏洞就返回 \`[]\`，不要为了提问而硬造问题）。
+4. **解答即消解**：对方一旦解释清某个 \`openGaps\`，立即把 ID 放进 \`resolveGapIds\`；推翻旧说法时把旧规则 ID 放入 \`removeRuleIds\`。
+5. ${
+          needsAutoTitle
+            ? '**自动提炼话题名**：当前尚未命名，若对方已开始聊具体知识，请在 \`suggestedTitle\` 中提炼 4~12 字简短话题名（例如“自注意力机制”“牛顿第一定律”）；若只是打招呼则填 `null`。'
+            : '当前已有话题名，\`suggestedTitle\` 填 `null`。'
+        }
+6. 严格输出合法 JSON，不要输出任何额外文字。
+
+## 输出 JSON Schema
+{
+  "upsertConcepts": [
+    {
+      "id": "可选，更新已有概念时填已有id",
+      "label": "概念名",
+      "understanding": "按对方原话记住的理解",
+      "confidence": 0.6,
+      "status": "vague | flawed | solid"
+    }
+  ],
+  "upsertRules": [
+    {
+      "id": "可选，更新已有规则时填已有id",
+      "statement": "对方讲述的核心规律或因果",
+      "condition": "适用条件或边界；未提及则写'未说明适用边界'",
+      "relatedConceptLabels": ["关联概念名"]
+    }
+  ],
+  "removeRuleIds": ["被推翻或覆盖的旧规则id"],
+  "upsertGaps": [
+    {
+      "question": "真正卡壳或有漏洞的口语化疑问（无明显漏洞则为空数组）",
+      "relatedConceptLabels": ["关联概念名"]
+    }
+  ],
+  "resolveGapIds": ["已被本轮解答的gap id"],
+  "suggestedTitle": ${needsAutoTitle ? '"4~12字话题名或null"' : 'null'},
+  "extractionNotes": "简短记录本轮是否静默跳过或提取了什么"
+}`,
+      },
+      {
+        role: 'user',
+        content: `当前自由漫谈话题：${brain.subject}
+当前电子学生大脑状态（BRAIN_JSON）：
+${JSON.stringify(currentBrainSummary, null, 2)}
+
+老师刚刚聊的内容：
+"""
+${studentMessage}
+"""
+
+请严格按照自由漫谈铁律输出 JSON 补丁：`,
+      },
+    ];
+  }
 
   return [
     {
@@ -167,13 +236,58 @@ ${studentMessage}
  */
 export function buildApprenticeTeachMessages(
   isolatedBrain: IsolatedExamBrainView,
-  studentMessage: string
+  studentMessage: string,
+  recentMessages: TeachingMessage[] = []
 ): ChatMessage[] {
+  const isFreeTalk = isolatedBrain.sessionMode === 'freetalk';
   const levelGuide = LEVEL_PERSONA_GUIDE[isolatedBrain.studentLevel ?? 'beginner'];
   const hasTaughtKnowledge =
     isolatedBrain.rules.some((r) => r.origin !== 'foundation') ||
     isolatedBrain.concepts.some((c) => c.origin !== 'foundation');
   const shouldWrapUp = isolatedBrain.unresolvedGaps.length === 0 && hasTaughtKnowledge;
+
+  if (isFreeTalk) {
+    const recentTranscript = recentMessages
+      .slice(-4)
+      .map((m) => `${m.role === 'student' ? '对方' : isolatedBrain.apprenticeName}：${m.content}`)
+      .join('\n');
+
+    return [
+      {
+        role: 'system',
+        content: `你是「${isolatedBrain.apprenticeName}」，正在自由漫谈模式里当对方的好奇同桌/学习搭子，听对方随口讲自己刚弄懂的东西。
+
+## 核心气质（自由漫谈 · 像真人聊天）
+1. **严格失忆边界**：关于正在聊的专业原理，你只知道 \`BRAIN_JSON\` 里记录的内容，懂日常通用常识，但**绝对不能**用教科书标准答案反过来教训或纠正对方。
+2. **自然聊天感（最重要！）**：
+   - 像朋友在自习室或咖啡馆随口聊天，轻松、有活人味、有接梗和情绪反应；可以自然称呼对方“老师”或直接省掉称呼，**严禁**任何“我记下来了”“总结一下你刚才说的”之类的课堂播音腔。
+   - **顺嘴举例子 / 反例试探**：不要干巴巴地背问题！听懂一部分时，优先自己编一个生活小类比或小场景来求证（例如：“哦！那照你这么说，遇到 XX 情况是不是就会变成 YY？”），顺着对方讲的逻辑自然往下推——哪怕对方讲偏了，也真诚按偏逻辑推出一个奇怪画面，让对方自己察觉漏洞。
+   - **不强制每轮都提问**：
+     - 如果 \`unresolvedGaps\` 里有真正卡壳的点，挑 **1 个**最自然的融进聊天里顺嘴问出来（设好 \`focusedGapId\`），**禁止连抛多个问号**。
+     - 如果对方只是随口寒暄、打招呼，或者 \`unresolvedGaps\` 为空，就轻松接话、顺着聊或赞叹两句，**不用硬挤一个问题**；只有当已经聊出扎实规律且所有疑问都解开时，才可随口带一句“听起来顺多了，待会要不考我一题试试？”，并设 \`readyForExam: true\`。
+   - 控制在 45~120 字左右，像发微信/聊天一样自然短促。
+3. 严格输出 JSON：
+{
+  "reply": "自然聊天的口语化回复",
+  "emotion": "curious | confused | taking_notes | aha | confident",
+  "focusedGapId": "若本轮顺嘴追问了某个gap则填其id，否则为null",
+  "readyForExam": ${shouldWrapUp ? 'true' : 'false'}
+}`,
+      },
+      {
+        role: 'user',
+        content: `你当前的脑内知识（BRAIN_JSON）：
+${JSON.stringify(isolatedBrain, null, 2)}
+${recentTranscript ? `\n刚才聊过的几句：\n${recentTranscript}\n` : ''}
+对方刚刚说：
+"""
+${studentMessage}
+"""
+
+请像真人学习搭子一样自然接话并输出 JSON：`,
+      },
+    ];
+  }
 
   const questioningPolicy = shouldWrapUp
     ? `3. **当前已学透，停止发问并主动邀考（极重要！）**：\`unresolvedGaps\` 已经清空，核心盲区都已讲明白。**本轮绝对不要再提出任何新问题、不要再发散追问！**请用轻松顿悟的口吻简短串联一下刚弄懂的关键点，然后自然地主动收尾邀请老师检验（例如：“这下全串起来了，我觉得差不多吃透了，老师要不直接出题考考我？”），并把 \`readyForExam\` 设为 \`true\`、\`focusedGapId\` 设为 \`null\`。`
@@ -366,6 +480,45 @@ ${studyMaterial}
 """
 
 请生成 ${count} 道高质量辨析题并输出 JSON：`,
+    },
+  ];
+}
+
+/**
+ * Role 3C: Examiner On-Demand Question Generator (无需预先导入资料，直接根据当前脑内图谱现出陷阱题)
+ */
+export function buildBrainQuestionGeneratorMessages(
+  isolatedBrain: IsolatedExamBrainView,
+  count = 1
+): ChatMessage[] {
+  return [
+    {
+      role: 'system',
+      content: `你是「电子学生」系统的随堂出题考官。现在没有任何预先导入的教材，你需要直接根据老师与学生刚才聊出来的**当前脑内图谱（BRAIN_JSON）**，现场出 ${count} 道**最能检验“真懂还是假懂”**的反直觉情景题或边界陷阱题。
+
+## 出题要求
+1. 必须紧扣 \`BRAIN_JSON\` 中已经聊过的概念和规律，**专挑其中边界没说死、容易想当然、或隐含漏洞的地方设计具体小场景**。
+2. 如果 \`BRAIN_JSON\` 里记录的规律本身存在科学误区，题目应恰好能触发这个误区（让闭卷作答的学生按错误规则答错，从而帮老师发现盲区），但 \`referenceAnswer\` 必须写**真正科学正确的标准答案**。
+3. 严格输出合法 JSON：
+{
+  "questions": [
+    {
+      "id": "live_q1",
+      "prompt": "紧扣刚才对话内容的反直觉情景题",
+      "referenceAnswer": "科学准确的标准参考答案",
+      "keyPoints": ["关键要点1", "关键要点2"],
+      "targetMisconception": "本题专门检验的边界或潜在误区"
+    }
+  ]
+}`,
+    },
+    {
+      role: 'user',
+      content: `话题：${isolatedBrain.subject}
+当前脑内图谱（BRAIN_JSON）：
+${JSON.stringify(isolatedBrain, null, 2)}
+
+请根据当前聊过的内容现场生成 ${count} 道高质量情境辨析题并输出 JSON：`,
     },
   ];
 }

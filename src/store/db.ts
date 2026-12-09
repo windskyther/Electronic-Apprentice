@@ -6,6 +6,7 @@ import type {
   ExamDiagnosis,
   ExamQuestion,
   GroundednessReport,
+  SessionMode,
   TracedOrigin,
 } from '@core/index.js';
 
@@ -23,6 +24,7 @@ export interface ExamRecord {
 export interface StudySession {
   id: string;
   title: string;
+  mode?: SessionMode;
   presetId: string | null;
   brain: ApprenticeBrain;
   questions: ExamQuestion[];

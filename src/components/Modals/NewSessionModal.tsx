@@ -7,6 +7,7 @@ interface NewSessionModalProps {
   open: boolean;
   isGenerating: boolean;
   onClose: () => void;
+  onStartFreeTalk: (params: { apprenticeName: string }) => Promise<void>;
   onSelectPreset: (presetId: string, studentLevel: StudentLevel) => Promise<void>;
   onCreateCustom: (params: {
     subject: string;
@@ -20,16 +21,23 @@ export function NewSessionModal({
   open,
   isGenerating,
   onClose,
+  onStartFreeTalk,
   onSelectPreset,
   onCreateCustom,
 }: NewSessionModalProps) {
-  const [tab, setTab] = useState<'custom' | 'presets'>('custom');
+  const [tab, setTab] = useState<'freetalk' | 'custom' | 'presets'>('freetalk');
   const [studentLevel, setStudentLevel] = useState<StudentLevel>('intermediate');
   const [subject, setSubject] = useState('');
   const [apprenticeName, setApprenticeName] = useState('小悟');
   const [studyNotes, setStudyNotes] = useState('');
 
   if (!open) return null;
+
+  const handleFreeTalkSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onStartFreeTalk({ apprenticeName });
+    onClose();
+  };
 
   const handleCustomSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,7 +68,18 @@ export function NewSessionModal({
           </button>
         </div>
 
-        <div className="flex gap-2 border-b border-[#e7e0d9] bg-[#f7f3ee] px-6 py-2.5">
+        <div className="flex flex-wrap gap-2 border-b border-[#e7e0d9] bg-[#f7f3ee] px-6 py-2.5">
+          <button
+            type="button"
+            onClick={() => setTab('freetalk')}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              tab === 'freetalk'
+                ? 'bg-[#1c1917] text-white'
+                : 'border border-[#e7e0d9] bg-white text-[#57534e] hover:text-[#1c1917]'
+            }`}
+          >
+            自由漫谈
+          </button>
           <button
             type="button"
             onClick={() => setTab('custom')}
@@ -70,7 +89,7 @@ export function NewSessionModal({
                 : 'border border-[#e7e0d9] bg-white text-[#57534e] hover:text-[#1c1917]'
             }`}
           >
-            粘贴教材 / 笔记自动出题
+            教材 / 笔记精讲
           </button>
           <button
             type="button"
@@ -86,33 +105,66 @@ export function NewSessionModal({
         </div>
 
         <div className="p-6 space-y-5">
-          {/* 3-tier Student Knowledge Level selector */}
-          <div>
-            <span className="mb-2 block text-xs font-medium text-[#44403c]">学生知识水平</span>
-            <div className="grid grid-cols-3 gap-2.5">
-              {STUDENT_LEVEL_OPTIONS.map((opt) => {
-                const active = studentLevel === opt.level;
-                return (
-                  <button
-                    key={opt.level}
-                    type="button"
-                    onClick={() => setStudentLevel(opt.level)}
-                    className={`rounded-2xl border px-3.5 py-2.5 text-left transition-all cursor-pointer ${
-                      active
-                        ? 'border-[#1c1917] bg-white copilot-card-shadow'
-                        : 'border-[#e7e0d9] bg-white/60 hover:bg-white'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold text-[#1c1917]">{opt.label}</div>
-                    <div className="mt-0.5 text-[11px] text-[#78716c]">{opt.tag}</div>
-                  </button>
-                );
-              })}
+          {/* 3-tier Student Knowledge Level selector (structured modes only) */}
+          {tab !== 'freetalk' && (
+            <div>
+              <span className="mb-2 block text-xs font-medium text-[#44403c]">学生知识水平</span>
+              <div className="grid grid-cols-3 gap-2.5">
+                {STUDENT_LEVEL_OPTIONS.map((opt) => {
+                  const active = studentLevel === opt.level;
+                  return (
+                    <button
+                      key={opt.level}
+                      type="button"
+                      onClick={() => setStudentLevel(opt.level)}
+                      className={`rounded-2xl border px-3.5 py-2.5 text-left transition-all cursor-pointer ${
+                        active
+                          ? 'border-[#1c1917] bg-white copilot-card-shadow'
+                          : 'border-[#e7e0d9] bg-white/60 hover:bg-white'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-[#1c1917]">{opt.label}</div>
+                      <div className="mt-0.5 text-[11px] text-[#78716c]">{opt.tag}</div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           <div key={tab} className="animate-ea-fade-in">
-            {tab === 'presets' ? (
+            {tab === 'freetalk' ? (
+              <form onSubmit={handleFreeTalkSubmit} className="space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[#44403c]">
+                    学生昵称
+                  </label>
+                  <input
+                    type="text"
+                    value={apprenticeName}
+                    onChange={(e) => setApprenticeName(e.target.value)}
+                    placeholder="小悟"
+                    className="w-full rounded-xl border border-[#e7e0d9] bg-white px-3.5 py-2.5 text-sm text-[#1c1917] focus:border-[#1c1917] focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="rounded-full px-4 py-2 text-xs font-medium text-[#6e6760] hover:bg-[#efeae4] cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1c1917] px-5 py-2 text-xs font-medium text-white hover:bg-[#332e2b] cursor-pointer"
+                  >
+                    开始漫谈
+                  </button>
+                </div>
+              </form>
+            ) : tab === 'presets' ? (
               <div className="grid gap-3 sm:grid-cols-3">
                 {PRESET_SCENARIOS.map((preset) => (
                   <button

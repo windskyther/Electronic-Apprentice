@@ -9,7 +9,12 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react';
-import type { ApprenticeEmotion, KnowledgeGap, TeachingMessage } from '@core/index.js';
+import type {
+  ApprenticeEmotion,
+  KnowledgeGap,
+  SessionMode,
+  TeachingMessage,
+} from '@core/index.js';
 import type { QuickPromptChip } from '../../presets/index.js';
 import {
   ApprenticeMark,
@@ -18,6 +23,7 @@ import {
 
 interface ChatPanelProps {
   sessionId: string;
+  sessionMode?: SessionMode;
   apprenticeName: string;
   emotion: ApprenticeEmotion;
   knowledgeStage: KnowledgeStage;
@@ -39,6 +45,7 @@ interface ChatPanelProps {
 
 export function ChatPanel({
   sessionId,
+  sessionMode = 'structured',
   apprenticeName,
   emotion,
   knowledgeStage,
@@ -116,6 +123,7 @@ export function ChatPanel({
     });
   };
 
+  const isFreeTalk = sessionMode === 'freetalk';
   const gapById = new Map(gaps.map((g) => [g.id, g]));
 
   const renderFloatingComposer = (centered: boolean) => (
@@ -135,7 +143,11 @@ export function ChatPanel({
             handleSubmit();
           }
         }}
-        placeholder={`用自己的话教教${apprenticeName}…`}
+        placeholder={
+          isFreeTalk
+            ? `随口跟${apprenticeName}聊聊刚弄懂的概念…`
+            : `用自己的话教教${apprenticeName}…`
+        }
         rows={centered ? 2 : 1}
         disabled={isTeaching}
         className="w-full resize-none bg-transparent px-1 text-[15px] leading-relaxed text-[#1c1917] placeholder:text-[#9b938b] focus:outline-none disabled:opacity-60"
@@ -199,7 +211,9 @@ export function ChatPanel({
               <ApprenticeMark emotion={emotion} stage={knowledgeStage} size={52} />
             </div>
             <h2 className="mb-7 text-center text-2xl font-semibold tracking-tight text-[#1c1917]">
-              老师，今天想教「{apprenticeName}」什么？
+              {isFreeTalk
+                ? `想跟「${apprenticeName}」聊点什么？`
+                : `老师，今天想教「${apprenticeName}」什么？`}
             </h2>
           </div>
 
@@ -207,32 +221,36 @@ export function ChatPanel({
             {renderFloatingComposer(true)}
           </div>
 
-          <div
-            className="animate-ea-fade-up mt-6 flex max-w-[620px] flex-wrap justify-center gap-2"
-            style={{ animationDelay: '120ms' }}
-          >
-            {starterPrompts.map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                onClick={() => {
-                  onDraftChange(chip.text);
-                  textareaRef.current?.focus();
-                }}
-                className="rounded-xl border border-[#e7e0d9] bg-white/95 px-3.5 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:-translate-y-[1px] hover:border-[#cfc6bd] hover:bg-white active:scale-[0.98] cursor-pointer"
-              >
-                {chip.label}
-              </button>
-            ))}
-
-            <button
-              type="button"
-              onClick={onGoToExam}
-              className="rounded-xl border border-[#e7e0d9] bg-white/95 px-3.5 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:-translate-y-[1px] hover:border-[#cfc6bd] hover:bg-white active:scale-[0.98] cursor-pointer"
+          {(!isFreeTalk || starterPrompts.length > 0) && (
+            <div
+              className="animate-ea-fade-up mt-6 flex max-w-[620px] flex-wrap justify-center gap-2"
+              style={{ animationDelay: '120ms' }}
             >
-              直接去考场
-            </button>
-          </div>
+              {starterPrompts.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => {
+                    onDraftChange(chip.text);
+                    textareaRef.current?.focus();
+                  }}
+                  className="rounded-xl border border-[#e7e0d9] bg-white/95 px-3.5 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:-translate-y-[1px] hover:border-[#cfc6bd] hover:bg-white active:scale-[0.98] cursor-pointer"
+                >
+                  {chip.label}
+                </button>
+              ))}
+
+              {!isFreeTalk && (
+                <button
+                  type="button"
+                  onClick={onGoToExam}
+                  className="rounded-xl border border-[#e7e0d9] bg-white/95 px-3.5 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:-translate-y-[1px] hover:border-[#cfc6bd] hover:bg-white active:scale-[0.98] cursor-pointer"
+                >
+                  直接去考场
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -362,7 +380,11 @@ export function ChatPanel({
                 <span className="ea-dot-2 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
                 <span className="ea-dot-3 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
               </div>
-              <span>大脑记录官正在转录规则，{apprenticeName}正在记笔记…</span>
+              <span>
+                {isFreeTalk
+                  ? `${apprenticeName}正在思考…`
+                  : `大脑记录官正在转录规则，${apprenticeName}正在记笔记…`}
+              </span>
             </div>
           )}
 

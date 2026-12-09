@@ -30,6 +30,7 @@ import type { LLMClient } from './llm/client.js';
 import {
   buildApprenticeExamMessages,
   buildApprenticeTeachMessages,
+  buildBrainQuestionGeneratorMessages,
   buildExaminerDiagnosisMessages,
   buildExtractorMessages,
   buildFoundationGeneratorMessages,
@@ -77,9 +78,16 @@ export class ApprenticeEngine {
     const patchedBrain = applyExtractionPatch(step1.brain, patch, step1.message.id);
     const isolatedView = serializeBrainForExam(patchedBrain);
 
-    const teachMessages = buildApprenticeTeachMessages(isolatedView, studentText);
+    // Pass short recent context ONLY in Free-Talk teaching mode (Exam mode remains 100% isolated)
+    const recentHistory =
+      patchedBrain.sessionMode === 'freetalk' ? brain.messages.slice(-4) : [];
+    const teachMessages = buildApprenticeTeachMessages(
+      isolatedView,
+      studentText,
+      recentHistory
+    );
     const apprenticeReply = await this.llm.completeJson(teachMessages, ApprenticeChatReplySchema, {
-      temperature: 0.7,
+      temperature: patchedBrain.sessionMode === 'freetalk' ? 0.8 : 0.7,
     });
 
     const openGaps = patchedBrain.gaps.filter((g) => !g.resolved);
@@ -215,6 +223,25 @@ export class ApprenticeEngine {
     return result.questions.map((q, idx) => ({
       ...q,
       id: q.id || `gen_q${idx + 1}_${Date.now()}`,
+    }));
+  }
+
+  /**
+   * Generates targeted misconception-probing exam question(s) directly from
+   * what has been discussed so far in the explicit brain graph (zero study notes needed).
+   */
+  async generateQuestionsFromBrain(
+    brain: ApprenticeBrain,
+    count = 1
+  ): Promise<ExamQuestion[]> {
+    const isolatedBrain = serializeBrainForExam(brain);
+    const messages = buildBrainQuestionGeneratorMessages(isolatedBrain, count);
+    const result = await this.llm.completeJson(messages, GeneratedQuestionListSchema, {
+      temperature: 0.4,
+    });
+    return result.questions.map((q, idx) => ({
+      ...q,
+      id: `live_q${idx + 1}_${Date.now()}`,
     }));
   }
 
