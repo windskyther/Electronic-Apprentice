@@ -9,11 +9,16 @@ node_modules/
 # Build outputs
 dist/
 dist-ssr/
+web/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/schemas/
 src-tauri/target/
 src-tauri/gen/schemas/
 
-# Eval generated reports (optional local runs)
-eval/reports/*.json
+# Local-only evaluation suite & competition defense materials
+eval/
+docs/COMPETITION_REPORT.md
+docs/DEMO_SCRIPT.md
 
 # Logs & OS
 *.log

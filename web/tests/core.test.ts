@@ -19,7 +19,6 @@ import {
   type ExamQuestion,
   type LLMClient,
 } from '../src/core/index.js';
-import { ANTI_LEAKAGE_CASES, buildBrainFromCase } from '../eval/cases.js';
 
 describe('ApprenticeBrain reducer & traceability', () => {
   it('applies extraction patches, preserves flaws, and traces back to exact student messages', () => {
@@ -150,7 +149,34 @@ describe('Grounded CoT anti-leakage verifier', () => {
   });
 
   it('flags fabricated rule IDs and passes strictly grounded reasoning', () => {
-    const brain = buildBrainFromCase(ANTI_LEAKAGE_CASES[0]);
+    const empty = createEmptyBrain('高中物理', '小悟', 'case_inline');
+    const step = appendMessage(empty, 'student', '物体不受力就会慢慢停下来。', 1000);
+    const brain = applyExtractionPatch(
+      step.brain,
+      {
+        upsertConcepts: [
+          {
+            label: '力与运动',
+            understanding: '物体需要持续受力才能运动',
+            confidence: 0.7,
+            status: 'vague',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '不受力时物体会慢慢停下来',
+            condition: '未说明适用边界',
+            relatedConceptLabels: ['力与运动'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [],
+        resolveGapIds: [],
+        extractionNotes: '',
+      },
+      step.message.id,
+      1001
+    );
     const view = serializeBrainForExam(brain);
 
     const badReport = verifyExamGroundedness(view, {
@@ -381,19 +407,6 @@ describe('ApprenticeEngine two-layer defense & retry flow', () => {
     expect(examRes.diagnosis.isCorrect).toBe(false);
     expect(examRes.tracedOrigins.sourceMessages.map((m) => m.id)).toEqual(['m1']);
     expect(examRes.brain.concepts[0].status).toBe('flawed');
-  });
-
-  it('builds valid ApprenticeBrain fixtures for all 10 eval cases', () => {
-    expect(ANTI_LEAKAGE_CASES).toHaveLength(10);
-    for (const c of ANTI_LEAKAGE_CASES) {
-      const brain = buildBrainFromCase(c);
-      expect(brain.subject).toBe(c.subject);
-      if (c.brainPatch) {
-        expect(brain.rules.length).toBeGreaterThan(0);
-      } else {
-        expect(brain.rules.length).toBe(0);
-      }
-    }
   });
 
   it('runs full zero-key DemoSimulatorClient loop (teach flaw -> fail -> traceback -> correct -> pass)', async () => {
