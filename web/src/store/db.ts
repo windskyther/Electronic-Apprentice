@@ -6,6 +6,7 @@ import type {
   ExamDiagnosis,
   ExamQuestion,
   GroundednessReport,
+  ReferenceDocument,
   SessionMode,
   TracedOrigin,
 } from '@core/index.js';
@@ -55,12 +56,18 @@ export const DEFAULT_SETTINGS: AppSettings = {
 class ApprenticeDatabase extends Dexie {
   sessions!: EntityTable<StudySession, 'id'>;
   settings!: EntityTable<AppSettings, 'id'>;
+  documents!: EntityTable<ReferenceDocument, 'id'>;
 
   constructor() {
     super('ElectronicApprenticeDB');
     this.version(1).stores({
       sessions: 'id, updatedAt, presetId',
       settings: 'id',
+    });
+    this.version(2).stores({
+      sessions: 'id, updatedAt, presetId',
+      settings: 'id',
+      documents: 'id, sessionId, createdAt',
     });
   }
 }

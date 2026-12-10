@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { strToU8, zipSync } from 'fflate';
 import type { z } from 'zod';
 import {
   ApprenticeEngine,
@@ -9,15 +10,20 @@ import {
   appendMessage,
   applyExtractionPatch,
   buildApprenticeTeachMessages,
+  buildStudyMaterialDigest,
+  chunkDocumentSections,
   createEmptyBrain,
   extractJsonObject,
+  parseDocxArrayBuffer,
   resolveCompletionsUrl,
+  retrieveRelevantExcerpts,
   serializeBrainForExam,
   traceRuleOrigins,
   verifyExamGroundedness,
   type ChatMessage,
   type ExamQuestion,
   type LLMClient,
+  type ReferenceDocument,
 } from '../src/core/index.js';
 
 describe('ApprenticeBrain reducer & traceability', () => {
@@ -488,5 +494,169 @@ describe('ApprenticeEngine two-layer defense & retry flow', () => {
     const liveQuestions = await engine.generateQuestionsFromBrain(brain, 1);
     expect(liveQuestions).toHaveLength(1);
     expect(liveQuestions[0].prompt.length).toBeGreaterThan(5);
+  });
+
+  it('parses .docx archives, retrieves relevant page/section excerpts, and anchors Examiner diagnosis without leaking to Student', async () => {
+    const sampleDocXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:body>
+          <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>一、牛顿第一定律</w:t></w:r></w:p>
+          <w:p><w:r><w:t>一切物体在合外力为零且没有摩擦力时，总保持静止或匀速直线运动状态。</w:t></w:r></w:p>
+          <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>二、常见生活误区</w:t></w:r></w:p>
+          <w:p><w:r><w:t>地面滑动的冰壶停下是因为受到阻力 &amp; 摩擦力，而非缺乏推力。</w:t></w:r></w:p>
+        </w:body>
+      </w:document>`;
+    const fakeDocxBytes = zipSync({
+      'word/document.xml': strToU8(sampleDocXml),
+    });
+
+    const parsedDocx = parseDocxArrayBuffer(fakeDocxBytes, '力学讲义.docx');
+    expect(parsedDocx.fileType).toBe('docx');
+    expect(parsedDocx.chunks).toHaveLength(2);
+    expect(parsedDocx.chunks[0].location).toBe('一、牛顿第一定律');
+    expect(parsedDocx.chunks[1].text).toContain('阻力 & 摩擦力');
+
+    // Also test PDF-style page chunking + stratified digest
+    const pdfChunks = chunkDocumentSections('doc_pdf', [
+      { location: '第 1 页', text: '热力学第一定律描述能量守恒。' },
+      { location: '第 7 页', text: '光滑冰面无摩擦力时，冰壶因惯性保持匀速直线运动永不停止。' },
+    ]);
+    const docs: ReferenceDocument[] = [
+      { ...parsedDocx, sessionId: 'sess_doc' },
+      {
+        id: 'doc_pdf',
+        sessionId: 'sess_doc',
+        fileName: '物理课件.pdf',
+        fileType: 'pdf',
+        pageCount: 7,
+        totalChars: 60,
+        chunks: pdfChunks,
+        createdAt: Date.now(),
+      },
+    ];
+
+    const digest = buildStudyMaterialDigest(docs, '重点考察边界前提');
+    expect(digest).toContain('[来源：力学讲义.docx · 一、牛顿第一定律]');
+    expect(digest).toContain('[来源：物理课件.pdf · 第 7 页]');
+
+    const topExcerpts = retrieveRelevantExcerpts(docs, '光滑无摩擦冰面上冰壶脱手后会怎样', 2);
+    expect(topExcerpts.length).toBeGreaterThanOrEqual(1);
+    expect(topExcerpts[0].fileName).toBe('物理课件.pdf');
+    expect(topExcerpts[0].location).toBe('第 7 页');
+
+    // Examiner gets referenceExcerpts for dual-anchor diagnosis, while blank Student stays 100% blind!
+    const engine = new ApprenticeEngine(new DemoSimulatorClient());
+    const blankBrain = createEmptyBrain('牛顿第一定律', '小悟', 'doc_exam_1');
+    const generated = await engine.generateQuestions('牛顿第一定律', digest, 2);
+    expect(generated[0].sourceCitation).toContain('力学讲义.docx');
+
+    const examRes = await engine.takeExam(blankBrain, generated[0], {
+      referenceExcerpts: topExcerpts,
+    });
+    expect(examRes.answer.canAnswer).toBe(false);
+    expect(examRes.groundedness.isGrounded).toBe(true);
+    expect(examRes.diagnosis.documentReference).toContain('物理课件.pdf · 第 7 页');
+  });
+
+  it('calibrates Examiner verdicts: aligns score >= 70 to pass and softens partial-credit penalties', async () => {
+    const empty = createEmptyBrain('高中物理', '小悟', 'cal_1');
+    const step = appendMessage(empty, 'student', '合外力为零且无摩擦时物体保持匀速直线运动。', 1000);
+    const brain = applyExtractionPatch(
+      step.brain,
+      {
+        upsertConcepts: [
+          {
+            label: '牛顿第一定律',
+            understanding: '合外力为零且无摩擦时物体保持匀速直线运动',
+            confidence: 0.9,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            statement: '合外力为零且无摩擦时保持匀速直线运动',
+            condition: '无摩擦',
+            relatedConceptLabels: ['牛顿第一定律'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [],
+        resolveGapIds: [],
+        extractionNotes: '',
+      },
+      step.message.id,
+      1001
+    );
+
+    const q: ExamQuestion = {
+      id: 'q_cal',
+      prompt: '光滑冰面冰壶脱手后会怎样？',
+      referenceAnswer: '保持匀速直线运动永不停止。',
+      keyPoints: ['匀速直线运动', '惯性'],
+      targetMisconception: '不受力停下',
+    };
+
+    const makeQueueClient = (items: unknown[]): LLMClient => {
+      let idx = 0;
+      return {
+        async completeJson<T>(
+          _messages: ChatMessage[],
+          schema: z.ZodType<T, z.ZodTypeDef, unknown>
+        ): Promise<T> {
+          return schema.parse(items[idx++]);
+        },
+      };
+    };
+
+    // Case A: Nitpicky model returns score=76 but isCorrect=false -> aligned cleanly to pass!
+    const nitpickyClient = makeQueueClient([
+      {
+        canAnswer: true,
+        missingKnowledge: null,
+        thoughtSteps: [{ step: '按 r1 保持匀速直线运动', usedRuleIds: ['r1'], usedConceptIds: ['c1'], isGuess: false }],
+        finalAnswer: '会一直匀速滑下去停不下来。',
+        confidence: 0.9,
+        emotion: 'confident',
+      },
+      {
+        isCorrect: false,
+        score: 76,
+        verdict: '结论正确，但未写出“惯性”二字',
+        misconceptionSummary: '口语化略缺术语',
+        blamedRuleIds: ['r1'],
+        blamedConceptIds: ['c1'],
+        suggestedTeachingHint: '可顺便补充术语名称',
+      },
+    ]);
+    const passRes = await new ApprenticeEngine(nitpickyClient).takeExam(brain, q);
+    expect(passRes.diagnosis.isCorrect).toBe(true);
+    expect(passRes.diagnosis.blamedConceptIds).toEqual([]);
+    expect(passRes.brain.concepts[0].status).toBe('solid');
+    expect(passRes.brain.masteryScore).toBeGreaterThanOrEqual(70);
+
+    // Case B: Partial credit (score=60, isCorrect=false) -> softens concept to 'vague', not red 'flawed'
+    const partialClient = makeQueueClient([
+      {
+        canAnswer: true,
+        missingKnowledge: null,
+        thoughtSteps: [{ step: '按 r1 不会马上停', usedRuleIds: ['r1'], usedConceptIds: ['c1'], isGuess: false }],
+        finalAnswer: '大概会一直滑，但没说清条件。',
+        confidence: 0.65,
+        emotion: 'unsure',
+      },
+      {
+        isCorrect: false,
+        score: 60,
+        verdict: '方向对但条件不完整',
+        misconceptionSummary: '遗漏了合外力为零前提',
+        blamedRuleIds: ['r1'],
+        blamedConceptIds: ['c1'],
+        suggestedTeachingHint: '补充合外力为零前提',
+      },
+    ]);
+    const partialRes = await new ApprenticeEngine(partialClient).takeExam(brain, q);
+    expect(partialRes.diagnosis.isCorrect).toBe(false);
+    expect(partialRes.brain.concepts[0].status).toBe('vague');
+    expect(partialRes.brain.masteryScore).toBeGreaterThanOrEqual(45);
   });
 });

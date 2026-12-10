@@ -365,8 +365,18 @@ export function applyExamDiagnosis(
     }
   }
 
+  const isPartialFail = !diagnosis.isCorrect && diagnosis.score >= 50;
+
   const concepts = brain.concepts.map((c) => {
     if (!diagnosis.isCorrect && blamedConceptSet.has(c.id)) {
+      if (isPartialFail && c.status !== 'flawed') {
+        return {
+          ...c,
+          status: 'vague' as const,
+          confidence: Math.min(c.confidence, 0.6),
+          updatedAt: now,
+        };
+      }
       return {
         ...c,
         status: 'flawed' as const,
@@ -378,7 +388,7 @@ export function applyExamDiagnosis(
       return {
         ...c,
         status: 'solid' as const,
-        confidence: Math.max(c.confidence, 0.85),
+        confidence: Math.max(c.confidence, diagnosis.score >= 85 ? 0.9 : 0.8),
         updatedAt: now,
       };
     }
@@ -399,7 +409,9 @@ export function applyExamDiagnosis(
           ? Math.max(basePassScore, Math.round(brain.masteryScore * 0.5 + diagnosis.score * 0.5))
           : basePassScore
       )
-    : Math.min(40, Math.round(graphScore * 0.5 + diagnosis.score * 0.5));
+    : isPartialFail
+      ? Math.min(65, Math.max(40, Math.round(Math.max(graphScore, 40) * 0.35 + diagnosis.score * 0.65)))
+      : Math.min(40, Math.round(graphScore * 0.5 + diagnosis.score * 0.5));
 
   return {
     ...provisional,

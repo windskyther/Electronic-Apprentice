@@ -256,6 +256,7 @@ export const ExamQuestionSchema = z.object({
   referenceAnswer: nonEmptyString('需结合核心概念与适用边界作答'),
   keyPoints: resilientStringArray(),
   targetMisconception: nullishString(''),
+  sourceCitation: nullableString().optional(),
 });
 export type ExamQuestion = z.infer<typeof ExamQuestionSchema>;
 
@@ -274,5 +275,6 @@ export const ExamDiagnosisSchema = z.object({
   blamedRuleIds: resilientStringArray(),
   blamedConceptIds: resilientStringArray(),
   suggestedTeachingHint: nonEmptyString('请回到课堂补充关键概念和适用条件。'),
+  documentReference: nullableString().optional(),
 });
 export type ExamDiagnosis = z.infer<typeof ExamDiagnosisSchema>;

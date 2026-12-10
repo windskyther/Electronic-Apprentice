@@ -4,11 +4,16 @@ import {
   ApprenticeEngine,
   DemoSimulatorClient,
   OpenAICompatibleClient,
+  appendMessage,
   applyExtractionPatch,
+  buildStudyMaterialDigest,
   computeGraphMasteryScore,
   createEmptyBrain,
+  retrieveRelevantExcerpts,
   type ExamQuestion,
   type LLMClient,
+  type ParsedDocumentDraft,
+  type ReferenceDocument,
   type StudentLevel,
 } from '@core/index.js';
 import { PRESET_SCENARIOS } from '../presets/index.js';
@@ -21,6 +26,7 @@ export type WorkspaceTab = 'chat' | 'exam';
 interface AppState {
   initialized: boolean;
   sessions: StudySession[];
+  documents: ReferenceDocument[];
   activeSessionId: string | null;
   settings: AppSettings;
 
@@ -57,7 +63,13 @@ interface AppState {
     apprenticeName: string;
     studentLevel: StudentLevel;
     studyNotes: string;
+    documents?: ParsedDocumentDraft[];
   }) => Promise<StudySession>;
+  attachDocumentsToSession: (
+    sessionId: string,
+    drafts: ParsedDocumentDraft[]
+  ) => Promise<ReferenceDocument[]>;
+  removeDocument: (documentId: string) => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
   resetActiveSession: () => Promise<void>;
   resetSessionsByIds: (ids: string[]) => Promise<void>;
@@ -119,6 +131,7 @@ function createPresetSessionObject(
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
   sessions: [],
+  documents: [],
   activeSessionId: null,
   settings: DEFAULT_SETTINGS,
 
@@ -138,7 +151,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   init: async (preferredSessionId) => {
     if (get().initialized) return;
     const savedSettings = (await db.settings.get('default')) ?? DEFAULT_SETTINGS;
-    const rawSessions = await db.sessions.orderBy('updatedAt').reverse().toArray();
+    const [rawSessions, savedDocs] = await Promise.all([
+      db.sessions.orderBy('updatedAt').reverse().toArray(),
+      db.documents.orderBy('createdAt').reverse().toArray(),
+    ]);
     const migratedSessions: StudySession[] = [];
     const sessions = rawSessions.map((s) => {
       const hasGraph = s.brain.concepts.length > 0 || s.brain.rules.length > 0;
@@ -169,6 +185,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       initialized: true,
       settings: savedSettings,
       sessions,
+      documents: savedDocs,
       activeSessionId: picked?.id ?? null,
       selectedQuestionId: picked?.questions[0]?.id ?? null,
       activeBlamedRuleIds:
@@ -181,7 +198,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   syncFromStorage: async () => {
     if (get().isTeaching || get().isExamining || get().isGeneratingQuestions) return;
     const savedSettings = (await db.settings.get('default')) ?? DEFAULT_SETTINGS;
-    const sessions = await db.sessions.orderBy('updatedAt').reverse().toArray();
+    const [sessions, savedDocs] = await Promise.all([
+      db.sessions.orderBy('updatedAt').reverse().toArray(),
+      db.documents.orderBy('createdAt').reverse().toArray(),
+    ]);
     const currentId = get().activeSessionId;
     const active =
       (currentId ? sessions.find((s) => s.id === currentId) : undefined) ?? sessions[0] ?? null;
@@ -190,6 +210,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       settings: savedSettings,
       sessions,
+      documents: savedDocs,
       activeSessionId: active?.id ?? null,
       selectedQuestionId:
         active?.questions.find((q) => q.id === get().selectedQuestionId)?.id ??
@@ -277,15 +298,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     return get().sessions.find((s) => s.id === id) ?? session;
   },
 
-  createCustomSession: async ({ subject, apprenticeName, studentLevel, studyNotes }) => {
+  createCustomSession: async ({
+    subject,
+    apprenticeName,
+    studentLevel,
+    studyNotes,
+    documents: docDrafts = [],
+  }) => {
     const trimmedSubject = subject.trim() || '自定义学科课题';
     const trimmedName = apprenticeName.trim() || '小悟';
     const now = Date.now();
     const id = `sess_${now}_${Math.random().toString(36).slice(2, 6)}`;
 
+    const attachedDocs: ReferenceDocument[] = docDrafts.map((d) => ({
+      ...d,
+      sessionId: id,
+    }));
+    const materialDigest = buildStudyMaterialDigest(attachedDocs, studyNotes);
+
     let brain = createEmptyBrain(trimmedSubject, trimmedName, id, studentLevel);
     let questions: ExamQuestion[] = [];
-    const needsLlmPrep = Boolean(studyNotes.trim()) || studentLevel !== 'beginner';
+    const needsLlmPrep = Boolean(materialDigest.trim()) || studentLevel !== 'beginner';
 
     if (needsLlmPrep) {
       set({ isGeneratingQuestions: true, errorBanner: null });
@@ -293,11 +326,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       const errors: string[] = [];
 
       const [qRes, fRes] = await Promise.allSettled([
-        studyNotes.trim()
-          ? engine.generateQuestions(trimmedSubject, studyNotes.trim(), 3)
+        materialDigest.trim()
+          ? engine.generateQuestions(trimmedSubject, materialDigest, 3)
           : Promise.resolve([] as ExamQuestion[]),
         studentLevel !== 'beginner'
-          ? engine.seedFoundation(brain, studentLevel, studyNotes.trim())
+          ? engine.seedFoundation(brain, studentLevel, materialDigest)
           : Promise.resolve(brain),
       ]);
 
@@ -344,8 +377,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
 
     await db.sessions.put(session);
+    if (attachedDocs.length > 0) {
+      await db.documents.bulkPut(attachedDocs);
+    }
     set((state) => ({
       sessions: [session, ...state.sessions],
+      documents: [...attachedDocs, ...state.documents],
       activeSessionId: session.id,
       selectedQuestionId: session.questions[0]?.id ?? null,
       activeTab: 'chat',
@@ -358,12 +395,40 @@ export const useAppStore = create<AppState>((set, get) => ({
     return session;
   },
 
+  attachDocumentsToSession: async (sessionId, drafts) => {
+    if (drafts.length === 0) return [];
+    const docs: ReferenceDocument[] = drafts.map((d) => ({
+      ...d,
+      sessionId,
+    }));
+    await db.documents.bulkPut(docs);
+    set((state) => ({
+      documents: [...docs, ...state.documents],
+      errorBanner: null,
+    }));
+    void broadcastCrossWindowSync();
+    return docs;
+  },
+
+  removeDocument: async (documentId) => {
+    await db.documents.delete(documentId);
+    set((state) => ({
+      documents: state.documents.filter((d) => d.id !== documentId),
+    }));
+    void broadcastCrossWindowSync();
+  },
+
   deleteSession: async (id) => {
-    await db.sessions.delete(id);
+    await Promise.all([
+      db.sessions.delete(id),
+      db.documents.where('sessionId').equals(id).delete(),
+    ]);
     const remaining = get().sessions.filter((s) => s.id !== id);
+    const remainingDocs = get().documents.filter((d) => d.sessionId !== id);
     if (remaining.length === 0) {
       set({
         sessions: [],
+        documents: remainingDocs,
         activeSessionId: null,
         selectedQuestionId: null,
         highlightedMessageId: null,
@@ -377,6 +442,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextActive = get().activeSessionId === id ? remaining[0] : remaining.find((s) => s.id === get().activeSessionId) ?? remaining[0];
     set({
       sessions: remaining,
+      documents: remainingDocs,
       activeSessionId: nextActive.id,
       selectedQuestionId: nextActive.questions[0]?.id ?? null,
     });
@@ -444,10 +510,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     const active = get().sessions.find((s) => s.id === get().activeSessionId);
     if (!text || !active || get().isTeaching) return;
 
-    set({ isTeaching: true, errorBanner: null, draftTeachingText: '' });
+    const originalBrain = active.brain;
+    const optimisticStep = appendMessage(originalBrain, 'student', text);
+    const optimisticSession: StudySession = {
+      ...active,
+      brain: optimisticStep.brain,
+      updatedAt: Date.now(),
+    };
+
+    // Optimistically render the user's message immediately before awaiting the LLM
+    set((state) => ({
+      isTeaching: true,
+      errorBanner: null,
+      draftTeachingText: '',
+      highlightedMessageId: null,
+      sessions: state.sessions.map((s) => (s.id === active.id ? optimisticSession : s)),
+    }));
+
     try {
       const engine = new ApprenticeEngine(buildClient(get().settings));
-      const res = await engine.teach(active.brain, text);
+      const res = await engine.teach(originalBrain, text);
       const nextTitle =
         res.brain.sessionMode === 'freetalk' &&
         res.brain.subject &&
@@ -478,10 +560,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       }));
       void broadcastCrossWindowSync();
     } catch (err) {
-      set({
+      // Roll back the optimistic message and restore draft so user never loses text
+      set((state) => ({
+        sessions: state.sessions.map((s) => (s.id === active.id ? active : s)),
         draftTeachingText: text,
         errorBanner: `授课请求失败：${err instanceof Error ? err.message : String(err)}`,
-      });
+      }));
     } finally {
       set({ isTeaching: false });
     }
@@ -494,7 +578,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ isExamining: true, errorBanner: null });
     try {
       const engine = new ApprenticeEngine(buildClient(get().settings));
-      const res = await engine.takeExam(active.brain, question);
+      const sessionDocs = get().documents.filter((d) => d.sessionId === active.id);
+      const referenceExcerpts =
+        sessionDocs.length > 0
+          ? retrieveRelevantExcerpts(
+              sessionDocs,
+              `${question.prompt} ${question.referenceAnswer} ${question.keyPoints.join(' ')}`,
+              3
+            )
+          : [];
+      const res = await engine.takeExam(active.brain, question, { referenceExcerpts });
       const record: ExamRecord = {
         id: `exam_${Date.now()}`,
         question,
@@ -543,7 +636,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ isGeneratingQuestions: true, errorBanner: null });
     try {
       const engine = new ApprenticeEngine(buildClient(get().settings));
-      const generated = await engine.generateQuestionsFromBrain(active.brain, 1);
+      const sessionDocs = get().documents.filter((d) => d.sessionId === active.id);
+      const brainQuery = [
+        active.brain.subject,
+        ...active.brain.concepts.map((c) => `${c.label} ${c.understanding}`),
+        ...active.brain.rules.map((r) => r.statement),
+      ].join(' ');
+      const referenceExcerpts =
+        sessionDocs.length > 0 ? retrieveRelevantExcerpts(sessionDocs, brainQuery, 3) : [];
+      const generated = await engine.generateQuestionsFromBrain(
+        active.brain,
+        1,
+        referenceExcerpts
+      );
       const nextQuestion = generated[0];
       if (!nextQuestion) return null;
 

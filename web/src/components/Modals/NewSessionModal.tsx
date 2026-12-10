@@ -1,6 +1,11 @@
-import { useState } from 'react';
-import { ArrowUpRight, Loader2, X } from 'lucide-react';
-import type { StudentLevel } from '@core/index.js';
+import { useRef, useState } from 'react';
+import { ArrowUpRight, FileText, Loader2, Upload, X } from 'lucide-react';
+import type { ParsedDocumentDraft, StudentLevel } from '@core/index.js';
+import {
+  ACCEPTED_DOCUMENT_EXTENSIONS,
+  parseUploadedFile,
+  stripDocumentExtension,
+} from '../../core/documents/parser.js';
 import { PRESET_SCENARIOS, STUDENT_LEVEL_OPTIONS } from '../../presets/index.js';
 
 interface NewSessionModalProps {
@@ -14,6 +19,7 @@ interface NewSessionModalProps {
     apprenticeName: string;
     studentLevel: StudentLevel;
     studyNotes: string;
+    documents?: ParsedDocumentDraft[];
   }) => Promise<void>;
 }
 
@@ -30,8 +36,43 @@ export function NewSessionModal({
   const [subject, setSubject] = useState('');
   const [apprenticeName, setApprenticeName] = useState('小悟');
   const [studyNotes, setStudyNotes] = useState('');
+  const [uploadedDocs, setUploadedDocs] = useState<ParsedDocumentDraft[]>([]);
+  const [isParsingFiles, setIsParsingFiles] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
+
+  const handleFilesSelected = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    setIsParsingFiles(true);
+    setFileError(null);
+    const parsed: ParsedDocumentDraft[] = [];
+    const errors: string[] = [];
+
+    for (const file of files) {
+      try {
+        const draft = await parseUploadedFile(file);
+        parsed.push(draft);
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    if (parsed.length > 0) {
+      setUploadedDocs((prev) => [...prev, ...parsed]);
+      if (!subject.trim()) {
+        setSubject(stripDocumentExtension(parsed[0].fileName));
+      }
+    }
+    if (errors.length > 0) {
+      setFileError(errors.join('；'));
+    }
+    setIsParsingFiles(false);
+  };
 
   const handleFreeTalkSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,9 +83,17 @@ export function NewSessionModal({
   const handleCustomSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!subject.trim()) return;
-    await onCreateCustom({ subject, apprenticeName, studentLevel, studyNotes });
+    await onCreateCustom({
+      subject,
+      apprenticeName,
+      studentLevel,
+      studyNotes,
+      documents: uploadedDocs,
+    });
     setSubject('');
     setStudyNotes('');
+    setUploadedDocs([]);
+    setFileError(null);
     onClose();
   };
 
@@ -225,16 +274,100 @@ export function NewSessionModal({
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#44403c]">
-                    粘贴教材段落 / 笔记 / 错题解析（可选）
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={studyNotes}
-                    onChange={(e) => setStudyNotes(e.target.value)}
-                    placeholder="粘贴教材概念、笔记或错题解析，自动生成辨析考题"
-                    className="w-full resize-none rounded-xl border border-[#e7e0d9] bg-white px-3.5 py-2.5 text-sm text-[#1c1917] placeholder:text-[#a8a29e] focus:border-[#1c1917] focus:outline-none"
-                  />
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="text-xs font-medium text-[#44403c]">
+                      导入 PDF / Word 文档或粘贴笔记（仅考官可见）
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isParsingFiles}
+                      onClick={() => docInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1 text-[11px] font-medium text-[#3f3a36] transition-colors hover:border-[#1c1917] hover:text-[#1c1917] disabled:opacity-50 cursor-pointer"
+                    >
+                      {isParsingFiles ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Upload className="h-3 w-3" />
+                      )}
+                      {isParsingFiles ? '解析中…' : '上传 PDF / Word'}
+                    </button>
+                    <input
+                      ref={docInputRef}
+                      type="file"
+                      multiple
+                      accept={ACCEPTED_DOCUMENT_EXTENSIONS}
+                      onChange={(e) => {
+                        if (e.target.files) void handleFilesSelected(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </div>
+
+                  {uploadedDocs.length > 0 && (
+                    <div className="mb-2 flex flex-wrap gap-1.5">
+                      {uploadedDocs.map((doc) => (
+                        <span
+                          key={doc.id}
+                          title={doc.scannedPagesWarning || `${doc.totalChars} 字 · ${doc.chunks.length} 个切片`}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#e7e0d9] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1c1917]"
+                        >
+                          <FileText className="h-3 w-3 shrink-0 text-[#6e6760]" />
+                          <span className="max-w-[180px] truncate">{doc.fileName}</span>
+                          <span className="font-mono text-[10px] text-[#9b938b]">
+                            {doc.pageCount ? `${doc.pageCount}页` : `${doc.chunks.length}段`}
+                          </span>
+                          {doc.scannedPagesWarning && (
+                            <span
+                              title={doc.scannedPagesWarning}
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setUploadedDocs((prev) => prev.filter((d) => d.id !== doc.id))
+                            }
+                            className="rounded p-0.5 text-[#9b938b] hover:bg-[#f3eeea] hover:text-[#1c1917] cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {fileError && (
+                    <p className="mb-2 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-[11px] text-rose-700">
+                      {fileError}
+                    </p>
+                  )}
+
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragging(true);
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDragging(false);
+                      if (e.dataTransfer.files?.length) {
+                        void handleFilesSelected(e.dataTransfer.files);
+                      }
+                    }}
+                    className={`rounded-xl transition-colors ${
+                      isDragging ? 'ring-2 ring-[#1c1917]' : ''
+                    }`}
+                  >
+                    <textarea
+                      rows={3}
+                      value={studyNotes}
+                      onChange={(e) => setStudyNotes(e.target.value)}
+                      placeholder="拖入 .pdf / .docx 文档，或直接粘贴笔记与错题解析"
+                      className="w-full resize-none rounded-xl border border-[#e7e0d9] bg-white px-3.5 py-2.5 text-sm text-[#1c1917] placeholder:text-[#a8a29e] focus:border-[#1c1917] focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-1">
@@ -247,7 +380,7 @@ export function NewSessionModal({
                   </button>
                   <button
                     type="submit"
-                    disabled={!subject.trim() || isGenerating}
+                    disabled={!subject.trim() || isGenerating || isParsingFiles}
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#1c1917] px-5 py-2 text-xs font-medium text-white hover:bg-[#332e2b] disabled:opacity-50 cursor-pointer"
                   >
                     {isGenerating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

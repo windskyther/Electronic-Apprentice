@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Check,
+  FileText,
   Loader2,
   Plus,
   RefreshCw,
@@ -221,10 +222,18 @@ export function ExamPanel({
             <p className="text-[16px] font-semibold leading-relaxed text-[#1c1917]">
               {selectedQuestion.prompt}
             </p>
-            {selectedQuestion.targetMisconception && (
-              <p className="mt-2 text-xs text-[#78716c]">
-                考点边界检测：{selectedQuestion.targetMisconception}
-              </p>
+            {(selectedQuestion.targetMisconception || selectedQuestion.sourceCitation) && (
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#78716c]">
+                {selectedQuestion.sourceCitation && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-[#f3eeea] px-2 py-0.5 text-[11px] font-medium text-[#44403c]">
+                    <FileText className="h-3 w-3 text-[#78716c]" />
+                    {selectedQuestion.sourceCitation}
+                  </span>
+                )}
+                {selectedQuestion.targetMisconception && (
+                  <span>考点边界检测：{selectedQuestion.targetMisconception}</span>
+                )}
+              </div>
             )}
 
             <div className="mt-4 flex items-center justify-end border-t border-[#f0eae4] pt-3.5">
@@ -354,6 +363,12 @@ export function ExamPanel({
                   <strong>补课建议：</strong>
                   {latestRecordForQuestion.diagnosis.suggestedTeachingHint}
                 </li>
+                {latestRecordForQuestion.diagnosis.documentReference && (
+                  <li>
+                    <strong>原稿对照：</strong>
+                    {latestRecordForQuestion.diagnosis.documentReference}
+                  </li>
+                )}
               </ul>
 
               <div className="pt-2">

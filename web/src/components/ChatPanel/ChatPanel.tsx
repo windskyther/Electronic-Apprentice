@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   ClipboardCheck,
   CornerDownRight,
+  FileText,
   Loader2,
   Network,
+  Paperclip,
   Plus,
   RotateCcw,
   X,
@@ -12,9 +14,14 @@ import {
 import type {
   ApprenticeEmotion,
   KnowledgeGap,
+  ParsedDocumentDraft,
   SessionMode,
   TeachingMessage,
 } from '@core/index.js';
+import {
+  ACCEPTED_DOCUMENT_EXTENSIONS,
+  parseUploadedFile,
+} from '../../core/documents/parser.js';
 import type { QuickPromptChip } from '../../presets/index.js';
 import {
   ApprenticeMark,
@@ -37,6 +44,7 @@ interface ChatPanelProps {
   brainPanelOpen: boolean;
   onDraftChange: (text: string) => void;
   onSend: (text: string) => void;
+  onAttachDocuments?: (drafts: ParsedDocumentDraft[]) => Promise<void>;
   onClearHighlight: () => void;
   onGoToExam: () => void;
   onOpenNewModal: () => void;
@@ -59,6 +67,7 @@ export function ChatPanel({
   brainPanelOpen,
   onDraftChange,
   onSend,
+  onAttachDocuments,
   onClearHighlight,
   onGoToExam,
   onOpenNewModal,
@@ -68,8 +77,12 @@ export function ChatPanel({
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const docFileInputRef = useRef<HTMLInputElement | null>(null);
   const prevSessionRef = useRef<string | null>(null);
   const prevMsgCountRef = useRef<number>(messages.length);
+  const [isParsingDoc, setIsParsingDoc] = useState(false);
+  const [docError, setDocError] = useState<string | null>(null);
+  const [isDraggingDoc, setIsDraggingDoc] = useState(false);
 
   // Instant jump to the latest message BEFORE paint on mount or session switch (no top-to-bottom drag)
   useLayoutEffect(() => {
@@ -123,6 +136,33 @@ export function ChatPanel({
     });
   };
 
+  const handleAttachFiles = async (fileList: FileList | File[]) => {
+    if (!onAttachDocuments) return;
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    setIsParsingDoc(true);
+    setDocError(null);
+    const drafts: ParsedDocumentDraft[] = [];
+    const errors: string[] = [];
+
+    for (const file of files) {
+      try {
+        drafts.push(await parseUploadedFile(file));
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    if (drafts.length > 0) {
+      await onAttachDocuments(drafts);
+    }
+    if (errors.length > 0) {
+      setDocError(errors.join('；'));
+    }
+    setIsParsingDoc(false);
+  };
+
   const isFreeTalk = sessionMode === 'freetalk';
   const gapById = new Map(gaps.map((g) => [g.id, g]));
 
@@ -133,6 +173,19 @@ export function ChatPanel({
         centered ? 'max-w-[640px]' : 'max-w-[720px]'
       }`}
     >
+      {docError && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-1 text-[11px] text-rose-700">
+          <span>{docError}</span>
+          <button
+            type="button"
+            onClick={() => setDocError(null)}
+            className="rounded p-0.5 text-rose-500 hover:bg-rose-100 cursor-pointer"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
       <textarea
         ref={textareaRef}
         value={draftText}
@@ -163,6 +216,35 @@ export function ChatPanel({
           >
             <Plus className="h-4 w-4" />
           </button>
+
+          {onAttachDocuments && (
+            <>
+              <button
+                type="button"
+                disabled={isParsingDoc}
+                onClick={() => docFileInputRef.current?.click()}
+                title="上传 PDF / Word 参考底稿（仅考官可见）"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e7e0d9] bg-white text-[#44403c] transition-all duration-200 hover:bg-[#f5f0eb] hover:text-[#1c1917] active:scale-95 disabled:opacity-50 cursor-pointer"
+              >
+                {isParsingDoc ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Paperclip className="h-3.5 w-3.5" />
+                )}
+              </button>
+              <input
+                ref={docFileInputRef}
+                type="file"
+                multiple
+                accept={ACCEPTED_DOCUMENT_EXTENSIONS}
+                onChange={(e) => {
+                  if (e.target.files) void handleAttachFiles(e.target.files);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+            </>
+          )}
 
           <button
             type="button"
@@ -204,7 +286,32 @@ export function ChatPanel({
   // Empty state: Copilot centered calm landing canvas with staggered reveal
   if (messages.length === 0 && !isTeaching) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-between overflow-y-auto px-5 py-8">
+      <div
+        onDragOver={(e) => {
+          if (onAttachDocuments && e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            setIsDraggingDoc(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setIsDraggingDoc(false);
+        }}
+        onDrop={(e) => {
+          if (!onAttachDocuments || !e.dataTransfer.files?.length) return;
+          e.preventDefault();
+          setIsDraggingDoc(false);
+          void handleAttachFiles(e.dataTransfer.files);
+        }}
+        className="relative flex min-h-0 flex-1 flex-col items-center justify-between overflow-y-auto px-5 py-8"
+      >
+        {isDraggingDoc && (
+          <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#1c1917] bg-[#faf6f2]/90 backdrop-blur-xs">
+            <span className="inline-flex items-center gap-2 rounded-full bg-[#1c1917] px-4 py-2 text-xs font-medium text-white">
+              <FileText className="h-3.5 w-3.5" />
+              松开设为考官参考底稿（{apprenticeName}不可见）
+            </span>
+          </div>
+        )}
         <div className="my-auto flex w-full max-w-[680px] flex-col items-center">
           <div className="animate-ea-fade-up flex flex-col items-center">
             <div className="mb-3 animate-ea-float">
@@ -258,7 +365,32 @@ export function ChatPanel({
 
   // Active conversation: Copilot editorial reading stream + pinned floating composer
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      onDragOver={(e) => {
+        if (onAttachDocuments && e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setIsDraggingDoc(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDraggingDoc(false);
+      }}
+      onDrop={(e) => {
+        if (!onAttachDocuments || !e.dataTransfer.files?.length) return;
+        e.preventDefault();
+        setIsDraggingDoc(false);
+        void handleAttachFiles(e.dataTransfer.files);
+      }}
+      className="relative flex min-h-0 flex-1 flex-col"
+    >
+      {isDraggingDoc && (
+        <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#1c1917] bg-[#faf6f2]/90 backdrop-blur-xs">
+          <span className="inline-flex items-center gap-2 rounded-full bg-[#1c1917] px-4 py-2 text-xs font-medium text-white">
+            <FileText className="h-3.5 w-3.5" />
+            松开设为考官参考底稿（{apprenticeName}不可见）
+          </span>
+        </div>
+      )}
       {highlightedMessageId && (
         <div className="animate-ea-fade-up border-b border-[#e7e0d9] bg-white/90 px-5 py-2">
           <div className="mx-auto flex max-w-[720px] items-center justify-between gap-2 text-xs text-[#1c1917]">

@@ -26,6 +26,7 @@ import {
   verifyExamGroundedness,
   type GroundednessReport,
 } from './brain/verifier.js';
+import type { ReferenceExcerpt } from './documents/chunker.js';
 import type { LLMClient } from './llm/client.js';
 import {
   buildApprenticeExamMessages,
@@ -135,9 +136,10 @@ export class ApprenticeEngine {
   async takeExam(
     brain: ApprenticeBrain,
     question: ExamQuestion,
-    options: { maxLeakageRetries?: number } = {}
+    options: { maxLeakageRetries?: number; referenceExcerpts?: ReferenceExcerpt[] } = {}
   ): Promise<ExamTurnResult> {
     const maxLeakageRetries = options.maxLeakageRetries ?? 1;
+    const referenceExcerpts = options.referenceExcerpts ?? [];
     const isolatedBrain = serializeBrainForExam(brain);
 
     let answer!: ApprenticeExamAnswer;
@@ -146,6 +148,7 @@ export class ApprenticeEngine {
     let feedback: string | undefined;
 
     for (let attempt = 0; attempt <= maxLeakageRetries; attempt++) {
+      // Student strictly receives ONLY IsolatedExamBrainView — NEVER reference documents!
       const examMessages = buildApprenticeExamMessages(isolatedBrain, question.prompt, feedback);
       answer = await this.llm.completeJson(examMessages, ApprenticeExamAnswerSchema, {
         temperature: 0.1,
@@ -159,24 +162,54 @@ export class ApprenticeEngine {
       feedback = formatViolationFeedback(groundedness);
     }
 
-    const diagnosisMessages = buildExaminerDiagnosisMessages(isolatedBrain, question, answer);
-    const diagnosis = await this.llm.completeJson(diagnosisMessages, ExamDiagnosisSchema, {
+    const diagnosisMessages = buildExaminerDiagnosisMessages(
+      isolatedBrain,
+      question,
+      answer,
+      referenceExcerpts
+    );
+    const rawDiagnosis = await this.llm.completeJson(diagnosisMessages, ExamDiagnosisSchema, {
       temperature: 0.1,
     });
 
-    // Combine Examiner's blamed IDs with groundedness-cited IDs if Examiner returned empty on wrong answer
-    const effectiveBlamedRuleIds =
-      diagnosis.blamedRuleIds.length > 0
-        ? diagnosis.blamedRuleIds
-        : !diagnosis.isCorrect
+    // Deterministic score <-> isCorrect alignment to avoid harsh/contradictory verdicts
+    // (e.g. 75/100 marked false for minor wording, or abstention marked true)
+    let normalizedScore = rawDiagnosis.score;
+    let normalizedIsCorrect = rawDiagnosis.isCorrect;
+    if (!answer.canAnswer) {
+      normalizedIsCorrect = false;
+      normalizedScore = Math.min(normalizedScore, 20);
+    } else if (normalizedScore >= 70 && !normalizedIsCorrect) {
+      normalizedIsCorrect = true;
+    } else if (normalizedScore < 60 && normalizedIsCorrect) {
+      normalizedIsCorrect = false;
+    }
+
+    // Only blame all cited rules/concepts as fallback on genuine failure (< 60),
+    // never over-penalize passing or mild partial-credit answers
+    const effectiveBlamedRuleIds = normalizedIsCorrect
+      ? []
+      : rawDiagnosis.blamedRuleIds.length > 0
+        ? rawDiagnosis.blamedRuleIds
+        : normalizedScore < 60
           ? groundedness.citedRuleIds
           : [];
-    const effectiveBlamedConceptIds =
-      diagnosis.blamedConceptIds.length > 0
-        ? diagnosis.blamedConceptIds
-        : !diagnosis.isCorrect
+    const effectiveBlamedConceptIds = normalizedIsCorrect
+      ? []
+      : rawDiagnosis.blamedConceptIds.length > 0
+        ? rawDiagnosis.blamedConceptIds
+        : normalizedScore < 60
           ? groundedness.citedConceptIds
           : [];
+
+    const normalizedDiagnosis: ExamDiagnosis = {
+      ...rawDiagnosis,
+      isCorrect: normalizedIsCorrect,
+      score: normalizedScore,
+      misconceptionSummary: normalizedIsCorrect ? null : rawDiagnosis.misconceptionSummary,
+      blamedRuleIds: effectiveBlamedRuleIds,
+      blamedConceptIds: effectiveBlamedConceptIds,
+    };
 
     const tracedOrigins = traceRuleOrigins(
       brain,
@@ -186,11 +219,7 @@ export class ApprenticeEngine {
 
     const updatedBrain = applyExamDiagnosis(
       brain,
-      {
-        ...diagnosis,
-        blamedRuleIds: effectiveBlamedRuleIds,
-        blamedConceptIds: effectiveBlamedConceptIds,
-      },
+      normalizedDiagnosis,
       groundedness.citedConceptIds
     );
 
@@ -199,11 +228,7 @@ export class ApprenticeEngine {
       answer,
       groundedness,
       retriesUsed,
-      diagnosis: {
-        ...diagnosis,
-        blamedRuleIds: effectiveBlamedRuleIds,
-        blamedConceptIds: effectiveBlamedConceptIds,
-      },
+      diagnosis: normalizedDiagnosis,
       tracedOrigins,
     };
   }
@@ -232,10 +257,11 @@ export class ApprenticeEngine {
    */
   async generateQuestionsFromBrain(
     brain: ApprenticeBrain,
-    count = 1
+    count = 1,
+    referenceExcerpts: ReferenceExcerpt[] = []
   ): Promise<ExamQuestion[]> {
     const isolatedBrain = serializeBrainForExam(brain);
-    const messages = buildBrainQuestionGeneratorMessages(isolatedBrain, count);
+    const messages = buildBrainQuestionGeneratorMessages(isolatedBrain, count, referenceExcerpts);
     const result = await this.llm.completeJson(messages, GeneratedQuestionListSchema, {
       temperature: 0.4,
     });

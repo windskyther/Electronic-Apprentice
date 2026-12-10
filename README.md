@@ -5,7 +5,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-1c1917.svg)](./LICENSE)
 [![Web](https://img.shields.io/badge/Web-React_19_+_Vite_+_TypeScript-57534e.svg)](#quick-start)
-[![Desktop](https://img.shields.io/badge/Desktop-Tauri_2_Windows_~2.5_MB-059669.svg)](#quick-start)
+[![Desktop](https://img.shields.io/badge/Desktop-Tauri_2_Windows_~3_MB-059669.svg)](#quick-start)
 
 ---
 
@@ -17,7 +17,7 @@
   考场答错后自动标红错误节点，并一键定位回你当初讲偏或讲漏的那一句原话；支持 0–100% 实时掌握度计算与 5 阶段机器人形态演化。
 - **双模式 + 三档学生底子**  
   - **自由漫谈模式**：零前置打开即聊，寒暄静默降噪，自动提炼话题名，支持按当前脑图谱一键「现出一题」闭卷抽查。
-  - **教材精讲模式**：粘贴笔记/错题自动出题，内置物理 / 计算机 / 英语 3 个示例副本，支持零基础 / 初阶 / 进阶三档知识起点。
+  - **教材精讲模式**：支持本地上传 `.pdf` / `.docx` 参考底稿（仅考官可见，判卷附带页码/章节原文对照）或粘贴笔记自动出题，内置物理 / 计算机 / 英语 3 个示例副本，支持零基础 / 初阶 / 进阶三档知识起点。
 - **双端极简与独立半透明伴学悬浮窗**  
   纯前端 Local-First（数据全存本机 IndexedDB，支持 `.json` 导入导出）；Windows 桌面端基于 Tauri 2 构建（安装包仅 ~2.5 MB），原生 HTTP 绕过 CORS（兼容 DeepSeek / 高校本地集群 / Ollama），自带独立可拖拽**半透明置顶伴学小窗**，与主窗口实时同步。
 

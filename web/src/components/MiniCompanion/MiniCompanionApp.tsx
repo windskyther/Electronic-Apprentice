@@ -99,6 +99,9 @@ export function MiniCompanionApp() {
     } else {
       await sendTeaching(text);
     }
+    if (useAppStore.getState().errorBanner) {
+      setDraft(text);
+    }
   };
 
   const handleHeaderMouseDown = (e: React.MouseEvent<HTMLElement>) => {

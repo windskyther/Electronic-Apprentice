@@ -579,6 +579,10 @@ export class DemoSimulatorClient implements LLMClient {
     const ruleIds = brain?.rules.map((r) => r.id) ?? [];
     const conceptIds = brain?.concepts.map((c) => c.id) ?? [];
     const apprenticeBlock = extractUserBlock(userContent, '学生的考场作答：', '请输出判卷与错因溯源 JSON');
+    const sourceMatch = /\[来源：([^\]]+)\]\n([^\n]+)/.exec(userContent);
+    const documentReference = sourceMatch
+      ? `${sourceMatch[1]}：${sourceMatch[2].slice(0, 48)}`
+      : null;
 
     const passed =
       apprenticeBlock.includes('匀速直线运动永不停止') ||
@@ -594,6 +598,7 @@ export class DemoSimulatorClient implements LLMClient {
         blamedRuleIds: [],
         blamedConceptIds: [],
         suggestedTeachingHint: '请先回到课堂，用自己的话把核心概念和适用边界讲给小悟。',
+        documentReference,
       };
     }
 
@@ -606,6 +611,7 @@ export class DemoSimulatorClient implements LLMClient {
         blamedRuleIds: [],
         blamedConceptIds: [],
         suggestedTeachingHint: '讲得非常透彻，可以挑战下一道变式考题。',
+        documentReference,
       };
     }
 
@@ -618,10 +624,14 @@ export class DemoSimulatorClient implements LLMClient {
       blamedConceptIds: conceptIds.slice(-1),
       suggestedTeachingHint:
         '点击溯源原话卡片回到课堂，补充适用边界或纠正核心因果后再重考。',
+      documentReference,
     };
   }
 
   private simulateQuestionGen(userContent: string) {
+    const firstSourceMatch = /\[来源：([^\]]+)\]/.exec(userContent);
+    const sourceCitation = firstSourceMatch?.[1] ?? null;
+
     if (userContent.includes('当前脑内图谱（BRAIN_JSON）')) {
       const brain = tryParseEmbeddedBrain(userContent);
       const topConcept = brain?.concepts[brain.concepts.length - 1]?.label ?? brain?.subject ?? '刚才聊的概念';
@@ -634,6 +644,7 @@ export class DemoSimulatorClient implements LLMClient {
             referenceAnswer: '需要严格核对核心前提与边界条件，脱离前提直接套用会导致错误结论。',
             keyPoints: ['准确运用核心机制', '识别并说明适用边界'],
             targetMisconception: '忽略隐含前提条件直接机械套用',
+            sourceCitation,
           },
         ],
       };
@@ -648,6 +659,7 @@ export class DemoSimulatorClient implements LLMClient {
           referenceAnswer: '不能直接套用，必须先检查该规律成立的边界条件与隐含前提。',
           keyPoints: ['识别隐含前提', '说明边界失效后的后果'],
           targetMisconception: '忽略适用边界盲目套用结论',
+          sourceCitation,
         },
         {
           id: `demo_gen_q2_${Date.now()}`,
@@ -655,6 +667,7 @@ export class DemoSimulatorClient implements LLMClient {
           referenceAnswer: '需结合核心机制拆解日常直觉忽略的关键变量。',
           keyPoints: ['指出核心变量', '解释因果机制'],
           targetMisconception: '仅记住表面结论而未理解底层因果',
+          sourceCitation,
         },
       ],
     };

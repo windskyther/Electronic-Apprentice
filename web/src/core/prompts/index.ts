@@ -6,6 +6,7 @@ import type {
   StudentLevel,
   TeachingMessage,
 } from '../brain/schema.js';
+import type { ReferenceExcerpt } from '../documents/chunker.js';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -404,25 +405,50 @@ ${questionPrompt}
 export function buildExaminerDiagnosisMessages(
   isolatedBrain: IsolatedExamBrainView,
   question: ExamQuestion,
-  apprenticeAnswer: ApprenticeExamAnswer
+  apprenticeAnswer: ApprenticeExamAnswer,
+  referenceExcerpts: ReferenceExcerpt[] = []
 ): ChatMessage[] {
+  const hasDocs = referenceExcerpts.length > 0;
+  const docBlock = hasDocs
+    ? `\n考官专属参考底稿片段（电子学生不可见，仅供你对照原文定位页码/章节）：\n${referenceExcerpts
+        .map((ex) => `[来源：${ex.fileName} · ${ex.location}]\n${ex.text}`)
+        .join('\n\n')}\n`
+    : '';
+
   return [
     {
       role: 'system',
-      content: `你是「电子学生」系统的隐形考官（Examiner）。你掌握本题的标准答案，负责：
-1. 判断电子学生的作答是否正确；
-2. 如果答错或不会做，分析**根因**：是学生大脑中的哪几条规则/概念被老师教错了、教含糊了，还是老师漏讲了关键边界条件；
-3. 给出简明、可执行的教学建议，引导老师回去补课。
+      content: `你是「电子学生」系统的隐形考官（Examiner）。你掌握本题标准答案，负责客观、公正地评估电子学生的闭卷作答，并帮老师精准找出教学漏洞。
+
+## 判卷与评分原则（核心错必抓，表述瑕不掩瑜）
+1. **重逻辑等价，不抠书面字眼**：电子学生只能用老师教过的口语与有限规则作答，**绝对不要**因为学生没背出教科书书面术语、措辞偏口语或略去次要修辞就扣分或判错。只要核心结论正确、关键因果逻辑成立，就应大方给高分。
+2. **严禁超纲扣分**：${
+        hasDocs
+          ? '「考官专属参考底稿片段」仅供你核对核心事实与定位页码，**严禁**以“未提及底稿里的扩展公式/历史背景/本题未考的次要概念”为由扣分或判错。'
+          : '只围绕本题核心因果与关键边界评判，不要拿本题未考察的扩展知识苛求学生。'
+      }
+3. **三档分值与通过标准（必须严格遵守）**：
+   - **80–100 分（\`isCorrect: true\`）**：核心结论、关键因果与核心适用边界均正确（允许口语表达）。
+   - **70–79 分（\`isCorrect: true\`）**：核心结论与主要推理正确，仅个别次要细节略简略或表述不够严谨——**仍判通过**，不要把节点标错（\`blamedRuleIds: []\`, \`blamedConceptIds: []\`），只需在 \`suggestedTeachingHint\` 中温和建议老师可补充哪点。
+   - **45–69 分（\`isCorrect: false\`）**：方向沾边，但遗漏了决定性的适用前提或关键推理步骤，导致结论不完整或有条件偏差。
+   - **0–44 分（\`isCorrect: false\`）**：核心结论答反、忠实踩中经典误区，或因大脑未学过而交白卷（\`canAnswer: false\`）。
+4. **精准归因**：仅在 \`isCorrect: false\` 时，才在 \`blamedRuleIds\` / \`blamedConceptIds\` 中填写直接导致偏差的真实 ID（不要把没问题的规则也连坐归罪）。
+5. ${
+        hasDocs
+          ? '若提供了「考官专属参考底稿片段」，请在 `documentReference` 中用一句话标出最相关的**文件名 + 页码/章节 + 关键原文要点**（例如：“《课件.pdf》第 7 页：合外力为零且无摩擦时物体保持匀速直线运动”）；若片段与本题无关则填 `null`。'
+          : '当前无参考文档，请将 `documentReference` 设为 `null`。'
+      }
 
 ## 严格输出 JSON Schema
 {
-  "isCorrect": false,
-  "score": 0,
-  "verdict": "一句话判卷结论",
-  "misconceptionSummary": "学生答错背后的具体认知漏洞（若答对则为null）",
-  "blamedRuleIds": ["导致答错的 BRAIN_JSON 规则 ID 列表，必须真实存在于 BRAIN_JSON"],
-  "blamedConceptIds": ["导致答错的 BRAIN_JSON 概念 ID 列表，必须真实存在于 BRAIN_JSON"],
-  "suggestedTeachingHint": "给老师的下一步补课提示（不要直接替用户写整段教案，只点出缺失/错误的点）"
+  "isCorrect": true,
+  "score": 85,
+  "verdict": "一句话客观判卷结论",
+  "misconceptionSummary": "若答错或遗漏关键边界则写明具体漏洞；若通过则为null",
+  "blamedRuleIds": ["仅在判错时填写直接致错的真实 BRAIN_JSON 规则 ID；通过则为空数组 []"],
+  "blamedConceptIds": ["仅在判错时填写直接致错的真实 BRAIN_JSON 概念 ID；通过则为空数组 []"],
+  "suggestedTeachingHint": "给老师的下一步建议（若已通过可简短肯定或给出轻量深化提示；若未通过则点出缺失/错误的点）",
+  "documentReference": ${hasDocs ? '"文件名 · 页码/章节：对应关键原文要点（或null）"' : 'null'}
 }`,
     },
     {
@@ -430,7 +456,7 @@ export function buildExaminerDiagnosisMessages(
       content: `考题：${question.prompt}
 标准参考答案：${question.referenceAnswer}
 关键得分点：${JSON.stringify(question.keyPoints)}
-
+${docBlock}
 学生脑内知识库（BRAIN_JSON）：
 ${JSON.stringify(isolatedBrain, null, 2)}
 
@@ -443,7 +469,7 @@ ${JSON.stringify(apprenticeAnswer, null, 2)}
 }
 
 /**
- * Role 3B: Examiner Question Generator (根据教材/笔记/错题自动出对抗性考题)
+ * Role 3B: Examiner Question Generator (根据教材/笔记/上传文档自动出对抗性考题)
  */
 export function buildQuestionGeneratorMessages(
   subject: string,
@@ -453,12 +479,13 @@ export function buildQuestionGeneratorMessages(
   return [
     {
       role: 'system',
-      content: `你是「电子学生」系统的出题考官。请根据老师提供的学习笔记、教材段落或错题，生成 ${count} 道**最能暴露“假懂”和遗漏边界条件**的情境化概念辨析题。
+      content: `你是「电子学生」系统的出题考官。请根据老师提供的学习笔记、教材文档或错题，生成 ${count} 道**最能暴露“假懂”和遗漏边界条件**的情境化概念辨析题。
 
 ## 出题要求
 1. 不要出死记硬背定义题，优先出“反直觉场景题 / 边界条件陷阱题 / 易混淆判断”。
 2. 每道题必须附带清晰的标准参考答案、关键得分点、以及本题专门测试的典型误区（\`targetMisconception\`）。
-3. 严格输出合法 JSON：
+3. 如果材料中带有 \`[来源：文件名 · 页码/章节]\` 标记，请在每道题的 \`sourceCitation\` 中填写对应的简短出处（例如 \`课件.pdf · 第 4 页\`）；否则填 \`null\`。
+4. 严格输出合法 JSON：
 {
   "questions": [
     {
@@ -466,7 +493,8 @@ export function buildQuestionGeneratorMessages(
       "prompt": "具体情境考题",
       "referenceAnswer": "标准参考答案",
       "keyPoints": ["要点1", "要点2"],
-      "targetMisconception": "如果老师没讲清某边界条件，学生会犯什么错"
+      "targetMisconception": "如果老师没讲清某边界条件，学生会犯什么错",
+      "sourceCitation": "文件名 · 第X页（无来源则为null）"
     }
   ]
 }`,
@@ -474,7 +502,7 @@ export function buildQuestionGeneratorMessages(
     {
       role: 'user',
       content: `学科主题：${subject}
-老师提供的教材/笔记/错题内容：
+老师提供的教材/笔记/文档内容：
 """
 ${studyMaterial}
 """
@@ -485,21 +513,36 @@ ${studyMaterial}
 }
 
 /**
- * Role 3C: Examiner On-Demand Question Generator (无需预先导入资料，直接根据当前脑内图谱现出陷阱题)
+ * Role 3C: Examiner On-Demand Question Generator (直接根据当前脑内图谱 + 可选参考底稿现出陷阱题)
  */
 export function buildBrainQuestionGeneratorMessages(
   isolatedBrain: IsolatedExamBrainView,
-  count = 1
+  count = 1,
+  referenceExcerpts: ReferenceExcerpt[] = []
 ): ChatMessage[] {
+  const hasDocs = referenceExcerpts.length > 0;
+  const docBlock = hasDocs
+    ? `\n考官专属参考底稿片段（电子学生不可见，请结合学生已聊概念与底稿边界出题）：\n${referenceExcerpts
+        .map((ex) => `[来源：${ex.fileName} · ${ex.location}]\n${ex.text}`)
+        .join('\n\n')}\n`
+    : '';
+
   return [
     {
       role: 'system',
-      content: `你是「电子学生」系统的随堂出题考官。现在没有任何预先导入的教材，你需要直接根据老师与学生刚才聊出来的**当前脑内图谱（BRAIN_JSON）**，现场出 ${count} 道**最能检验“真懂还是假懂”**的反直觉情景题或边界陷阱题。
+      content: `你是「电子学生」系统的随堂出题考官。请根据老师与学生刚才聊出来的**当前脑内图谱（BRAIN_JSON）**${
+        hasDocs ? '并结合考官专属参考底稿片段' : ''
+      }，现场出 ${count} 道**最能检验“真懂还是假懂”**的反直觉情景题或边界陷阱题。
 
 ## 出题要求
 1. 必须紧扣 \`BRAIN_JSON\` 中已经聊过的概念和规律，**专挑其中边界没说死、容易想当然、或隐含漏洞的地方设计具体小场景**。
 2. 如果 \`BRAIN_JSON\` 里记录的规律本身存在科学误区，题目应恰好能触发这个误区（让闭卷作答的学生按错误规则答错，从而帮老师发现盲区），但 \`referenceAnswer\` 必须写**真正科学正确的标准答案**。
-3. 严格输出合法 JSON：
+3. ${
+        hasDocs
+          ? '若题目参考了底稿片段，请在 `sourceCitation` 中标注简短出处（如 `课件.pdf · 第 4 页`）；否则填 `null`。'
+          : '`sourceCitation` 填 `null`。'
+      }
+4. 严格输出合法 JSON：
 {
   "questions": [
     {
@@ -507,7 +550,8 @@ export function buildBrainQuestionGeneratorMessages(
       "prompt": "紧扣刚才对话内容的反直觉情景题",
       "referenceAnswer": "科学准确的标准参考答案",
       "keyPoints": ["关键要点1", "关键要点2"],
-      "targetMisconception": "本题专门检验的边界或潜在误区"
+      "targetMisconception": "本题专门检验的边界或潜在误区",
+      "sourceCitation": ${hasDocs ? '"文件名 · 第X页（或null）"' : 'null'}
     }
   ]
 }`,
@@ -517,7 +561,7 @@ export function buildBrainQuestionGeneratorMessages(
       content: `话题：${isolatedBrain.subject}
 当前脑内图谱（BRAIN_JSON）：
 ${JSON.stringify(isolatedBrain, null, 2)}
-
+${docBlock}
 请根据当前聊过的内容现场生成 ${count} 道高质量情境辨析题并输出 JSON：`,
     },
   ];

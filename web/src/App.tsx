@@ -3,6 +3,7 @@ import {
   ArrowUp,
   ClipboardCheck,
   Download,
+  FileText,
   Loader2,
   Maximize2,
   MessageSquare,
@@ -61,6 +62,7 @@ export default function App() {
   const {
     initialized,
     sessions,
+    documents,
     activeSessionId,
     settings,
     activeTab,
@@ -83,6 +85,8 @@ export default function App() {
     createSessionFromPreset,
     createFreeTalkSession,
     createCustomSession,
+    attachDocumentsToSession,
+    removeDocument,
     deleteSession,
     resetSessionsByIds,
     sendTeaching,
@@ -206,6 +210,9 @@ export default function App() {
   };
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0] ?? null;
+  const activeSessionDocuments = activeSession
+    ? documents.filter((d) => d.sessionId === activeSession.id)
+    : [];
   const activePreset = activeSession?.presetId
     ? PRESET_SCENARIOS.find((p) => p.id === activeSession.presetId) ?? null
     : null;
@@ -556,9 +563,9 @@ export default function App() {
 
       {/* Center Minimal Paper Canvas */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top subject title */}
+        {/* Top subject title & mounted Examiner reference docs */}
         {activeSession && (
-          <header className="flex shrink-0 items-center px-6 pt-4 pb-2">
+          <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-6 pt-4 pb-2">
             <button
               type="button"
               onClick={() => setSidebarOpen((v) => !v)}
@@ -566,6 +573,36 @@ export default function App() {
             >
               {activeSession.title}
             </button>
+
+            {activeSessionDocuments.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeSessionDocuments.map((doc) => (
+                  <span
+                    key={doc.id}
+                    title={
+                      doc.scannedPagesWarning ||
+                      `已挂载为考官参考底稿（${activeSession.brain.apprenticeName}不可见，${doc.chunks.length} 个切片）`
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1 text-[11px] font-medium text-[#57534e] copilot-card-shadow"
+                  >
+                    <FileText className="h-3 w-3 shrink-0 text-[#78716c]" />
+                    <span className="text-[#9b938b]">考官底稿</span>
+                    <span className="max-w-[160px] truncate text-[#1c1917]">{doc.fileName}</span>
+                    {doc.pageCount && (
+                      <span className="font-mono text-[10px] text-[#9b938b]">{doc.pageCount}页</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void removeDocument(doc.id)}
+                      title="移除参考底稿"
+                      className="rounded-full p-0.5 text-[#9b938b] hover:bg-[#f3eeea] hover:text-[#1c1917] cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </header>
         )}
 
@@ -683,6 +720,13 @@ export default function App() {
                 brainPanelOpen={effectiveBrainOpen}
                 onDraftChange={setDraftTeachingText}
                 onSend={(text) => void sendTeaching(text)}
+                onAttachDocuments={async (drafts) => {
+                  await attachDocumentsToSession(activeSession.id, drafts);
+                  setImportStatus(
+                    `已挂载为考官参考底稿（${activeSession.brain.apprenticeName}不可见，考场出题与判卷时自动对照）`
+                  );
+                  setTimeout(() => setImportStatus(null), 3600);
+                }}
                 onClearHighlight={clearHighlightedMessage}
                 onGoToExam={() => setActiveTab('exam')}
                 onOpenNewModal={() => setNewModalOpen(true)}
