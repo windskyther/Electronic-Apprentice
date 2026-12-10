@@ -381,8 +381,8 @@ export const LLM_PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: 'qwen',
-    name: '通义千问 (DashScope)',
-    nameEn: 'Qwen (DashScope)',
+    name: '千问',
+    nameEn: 'Qwen',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     defaultModel: 'qwen-plus',
     placeholderKey: 'sk-...',

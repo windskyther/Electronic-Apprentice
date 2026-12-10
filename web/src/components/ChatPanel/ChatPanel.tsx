@@ -5,10 +5,14 @@ import {
   CornerDownRight,
   FileText,
   Loader2,
+  Mic,
   Network,
   Paperclip,
   Plus,
   RotateCcw,
+  Square,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -23,6 +27,13 @@ import {
   parseUploadedFile,
 } from '../../core/documents/parser.js';
 import { useI18n } from '../../i18n/index.js';
+import {
+  isSpeechSynthesisSupported,
+  speakText,
+  startVoiceDictation,
+  stopSpeaking,
+  type VoiceDictationController,
+} from '../../platform/speech.js';
 import type { QuickPromptChip } from '../../presets/index.js';
 import {
   ApprenticeMark,
@@ -44,6 +55,8 @@ interface ChatPanelProps {
   highlightedMessageId: string | null;
   starterPrompts: QuickPromptChip[];
   brainPanelOpen: boolean;
+  ttsVoiceURI?: string;
+  ttsRate?: number;
   onDraftChange: (text: string) => void;
   onSend: (text: string) => void;
   onAttachDocuments?: (drafts: ParsedDocumentDraft[]) => Promise<void>;
@@ -67,6 +80,8 @@ export function ChatPanel({
   highlightedMessageId,
   starterPrompts,
   brainPanelOpen,
+  ttsVoiceURI,
+  ttsRate,
   onDraftChange,
   onSend,
   onAttachDocuments,
@@ -85,7 +100,36 @@ export function ChatPanel({
   const [isParsingDoc, setIsParsingDoc] = useState(false);
   const [docError, setDocError] = useState<string | null>(null);
   const [isDraggingDoc, setIsDraggingDoc] = useState(false);
-  const { t } = useI18n();
+  const [isListening, setIsListening] = useState(false);
+  const [ttsEnabled, setTtsEnabled] = useState(false);
+  const voiceCtrlRef = useRef<VoiceDictationController | null>(null);
+  const draftRef = useRef(draftText);
+  const lastSpokenIdRef = useRef<string | null>(null);
+  draftRef.current = draftText;
+  const { lang, t } = useI18n();
+
+  useEffect(() => {
+    if (isSpeechSynthesisSupported()) {
+      void window.speechSynthesis.getVoices();
+    }
+    return () => {
+      voiceCtrlRef.current?.stop();
+      stopSpeaking();
+    };
+  }, []);
+
+  // Automatically read aloud new apprentice replies when TTS mode is enabled
+  useEffect(() => {
+    if (!ttsEnabled) {
+      stopSpeaking();
+      return;
+    }
+    const latest = messages[messages.length - 1];
+    if (latest && latest.role === 'apprentice' && latest.id !== lastSpokenIdRef.current) {
+      lastSpokenIdRef.current = latest.id;
+      speakText(latest.content, lang, { voiceURI: ttsVoiceURI, rate: ttsRate });
+    }
+  }, [messages, ttsEnabled, lang, ttsVoiceURI, ttsRate]);
 
   // Instant jump to the latest message BEFORE paint on mount or session switch (no top-to-bottom drag)
   useLayoutEffect(() => {
@@ -122,8 +166,43 @@ export function ChatPanel({
     }
   }, [sessionId, messages.length, isTeaching, highlightedMessageId]);
 
+  const toggleVoice = () => {
+    if (isListening) {
+      voiceCtrlRef.current?.stop();
+      voiceCtrlRef.current = null;
+      setIsListening(false);
+      return;
+    }
+    setDocError(null);
+    const ctrl = startVoiceDictation({
+      lang,
+      onFinalSegment: (seg) => {
+        const cur = draftRef.current.trim();
+        onDraftChange(cur ? `${cur} ${seg}` : seg);
+      },
+      onEnd: () => {
+        setIsListening(false);
+        voiceCtrlRef.current = null;
+      },
+      onError: (msg) => {
+        setDocError(msg);
+        setIsListening(false);
+        voiceCtrlRef.current = null;
+      },
+    });
+    if (ctrl) {
+      voiceCtrlRef.current = ctrl;
+      setIsListening(true);
+    }
+  };
+
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (isListening) {
+      voiceCtrlRef.current?.stop();
+      voiceCtrlRef.current = null;
+      setIsListening(false);
+    }
     if (!draftText.trim() || isTeaching) return;
     onSend(draftText);
   };
@@ -274,14 +353,59 @@ export function ChatPanel({
           )}
         </div>
 
-        <button
-          type="submit"
-          disabled={!draftText.trim() || isTeaching}
-          title={t.chatSendTitle}
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all duration-200 hover:bg-[#332e2b] active:scale-90 disabled:cursor-not-allowed disabled:bg-[#e7e0d9] disabled:text-[#a8a29e] cursor-pointer"
-        >
-          {isTeaching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={isTeaching}
+            onClick={toggleVoice}
+            title={isListening ? t.voiceStopTitle : t.voiceStartTitle}
+            className={`flex h-8 w-8 items-center justify-center rounded-full border transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer ${
+              isListening
+                ? 'border-rose-500 bg-rose-50 text-rose-600 animate-pulse'
+                : 'border-[#e7e0d9] bg-white text-[#44403c] hover:bg-[#f5f0eb] hover:text-[#1c1917]'
+            }`}
+          >
+            {isListening ? <Square className="h-3 w-3 fill-current" /> : <Mic className="h-3.5 w-3.5" />}
+          </button>
+
+          {isSpeechSynthesisSupported() && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !ttsEnabled;
+                setTtsEnabled(next);
+                if (!next) stopSpeaking();
+                else {
+                  const lastApprentice = [...messages].reverse().find((m) => m.role === 'apprentice');
+                  if (lastApprentice) {
+                    lastSpokenIdRef.current = lastApprentice.id;
+                    speakText(lastApprentice.content, lang, {
+                      voiceURI: ttsVoiceURI,
+                      rate: ttsRate,
+                    });
+                  }
+                }
+              }}
+              title={ttsEnabled ? t.ttsOnTitle : t.ttsOffTitle}
+              className={`flex h-8 w-8 items-center justify-center rounded-full border transition-all duration-200 active:scale-95 cursor-pointer ${
+                ttsEnabled
+                  ? 'border-[#1c1917] bg-[#1c1917] text-white'
+                  : 'border-[#e7e0d9] bg-white text-[#44403c] hover:bg-[#f5f0eb] hover:text-[#1c1917]'
+              }`}
+            >
+              {ttsEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+            </button>
+          )}
+
+          <button
+            type="submit"
+            disabled={!draftText.trim() || isTeaching}
+            title={t.chatSendTitle}
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all duration-200 hover:bg-[#332e2b] active:scale-90 disabled:cursor-not-allowed disabled:bg-[#e7e0d9] disabled:text-[#a8a29e] cursor-pointer"
+          >
+            {isTeaching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+          </button>
+        </div>
       </div>
     </form>
   );

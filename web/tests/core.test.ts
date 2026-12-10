@@ -5,12 +5,14 @@ import {
   ApprenticeEngine,
   ApprenticeExamAnswerSchema,
   BrainExtractionPatchSchema,
+  CaptureEngine,
   DemoSimulatorClient,
   OpenAICompatibleClient,
   StudyAssistEngine,
   StudyRouterEngine,
   appendMessage,
   applyExtractionPatch,
+  applyUncertainSpanFix,
   buildApprenticeTeachMessages,
   buildStudyMaterialDigest,
   chunkDocumentSections,
@@ -19,6 +21,7 @@ import {
   createReviewCard,
   extractJsonObject,
   findCrossCourseConnections,
+  getMessageText,
   parseDocxArrayBuffer,
   resolveCompletionsUrl,
   retrieveRelevantExcerpts,
@@ -334,7 +337,7 @@ describe('ApprenticeEngine two-layer defense & retry flow', () => {
         messages: ChatMessage[],
         schema: z.ZodType<T, z.ZodTypeDef, unknown>
       ): Promise<T> {
-        const sys = messages[0].content;
+        const sys = getMessageText(messages[0].content);
 
         if (sys.includes('大脑记录官')) {
           return schema.parse({
@@ -949,5 +952,88 @@ describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist
     expect(enCourse.route).toBe('course');
     expect(enCourse.newCourse?.name).toBe('Linear Algebra');
     expect(enCourse.actionLabel).toBe('Open Course');
+  });
+
+  it('analyzes board photos with verifiable uncertain spans, checks L1/L2 handwriting sketches, and routes visionModel automatically', async () => {
+    const captureEngine = new CaptureEngine(new DemoSimulatorClient());
+
+    const zhBoard = await captureEngine.analyzeBoardImage({
+      imageDataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'board_taylor.png',
+      courseName: '高等数学',
+      kind: 'board_photo',
+      language: 'zh',
+    });
+    expect(zhBoard.extractedMarkdown).toContain('$$');
+    expect(zhBoard.uncertainDetails.length).toBeGreaterThan(0);
+
+    const firstUncertain = zhBoard.uncertainDetails[0];
+    const fixed = applyUncertainSpanFix(
+      zhBoard.extractedMarkdown,
+      zhBoard.uncertainDetails,
+      firstUncertain.snippet,
+      firstUncertain.suggestion ?? firstUncertain.snippet
+    );
+    expect(fixed.details.length).toBe(zhBoard.uncertainDetails.length - 1);
+    if (firstUncertain.suggestion) {
+      expect(fixed.markdown).toContain(firstUncertain.suggestion);
+    }
+
+    const enBoard = await captureEngine.analyzeBoardImage({
+      imageDataUrl: 'data:image/png;base64,BBBB',
+      fileName: 'board_en.png',
+      courseName: 'Calculus',
+      kind: 'board_photo',
+      language: 'en',
+    });
+    expect(enBoard.title).toContain('Taylor');
+    expect(enBoard.uncertainDetails.length).toBeGreaterThan(0);
+
+    const l1Sketch = await captureEngine.checkHandwritingSketch({
+      imageDataUrl: 'data:image/png;base64,CCCC',
+      courseName: '高等数学',
+      helpLevel: 'L1',
+      language: 'zh',
+    });
+    expect(l1Sketch.summary).toContain('L1');
+    expect(l1Sketch.spottedIssues.length).toBeGreaterThan(0);
+
+    const l2SketchEn = await captureEngine.checkHandwritingSketch({
+      imageDataUrl: 'data:image/png;base64,DDDD',
+      courseName: 'Calculus',
+      helpLevel: 'L2',
+      language: 'en',
+    });
+    expect(l2SketchEn.summary).toContain('L2');
+    expect(l2SketchEn.contentMarkdown).toContain('$$');
+
+    // OpenAICompatibleClient switches to visionModel only when messages include image_url
+    const requestedModels: string[] = [];
+    const mockFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+      requestedModels.push(String(body.model ?? ''));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"title":"ok","extractedMarkdown":"$x$","uncertainDetails":[],"selfCheckPrompt":"q"}' } }],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const client = new OpenAICompatibleClient({
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'test',
+      model: 'deepseek-chat',
+      visionModel: 'qwen-vl-max',
+      fetchImpl: mockFetch,
+    });
+
+    await new CaptureEngine(client).analyzeBoardImage({
+      imageDataUrl: 'data:image/png;base64,EEEE',
+      courseName: '高等数学',
+      kind: 'board_photo',
+      language: 'zh',
+    });
+    expect(requestedModels[0]).toBe('qwen-vl-max');
   });
 });

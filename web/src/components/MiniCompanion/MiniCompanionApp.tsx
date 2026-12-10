@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, Loader2, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, Loader2, Mic, Square, X } from 'lucide-react';
 import { useI18n } from '../../i18n/index.js';
+import { startVoiceDictation, type VoiceDictationController } from '../../platform/speech.js';
 import {
   closeDesktopMiniWindow,
   getInitialSessionParam,
@@ -31,7 +32,15 @@ export function MiniCompanionApp() {
 
   const [draft, setDraft] = useState('');
   const [topicMenuOpen, setTopicMenuOpen] = useState(false);
-  const { t } = useI18n();
+  const [isListening, setIsListening] = useState(false);
+  const voiceCtrlRef = useRef<VoiceDictationController | null>(null);
+  const { lang, t } = useI18n();
+
+  useEffect(() => {
+    return () => {
+      voiceCtrlRef.current?.stop();
+    };
+  }, []);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -92,8 +101,40 @@ export function MiniCompanionApp() {
     }
   }, [activeSession?.id, messages.length, isTeaching]);
 
+  const toggleVoice = () => {
+    if (isListening) {
+      voiceCtrlRef.current?.stop();
+      voiceCtrlRef.current = null;
+      setIsListening(false);
+      return;
+    }
+    const ctrl = startVoiceDictation({
+      lang,
+      onFinalSegment: (seg) => {
+        setDraft((prev) => (prev.trim() ? `${prev.trim()} ${seg}` : seg));
+      },
+      onEnd: () => {
+        setIsListening(false);
+        voiceCtrlRef.current = null;
+      },
+      onError: () => {
+        setIsListening(false);
+        voiceCtrlRef.current = null;
+      },
+    });
+    if (ctrl) {
+      voiceCtrlRef.current = ctrl;
+      setIsListening(true);
+    }
+  };
+
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (isListening) {
+      voiceCtrlRef.current?.stop();
+      voiceCtrlRef.current = null;
+      setIsListening(false);
+    }
     const text = draft.trim();
     if (!text || isTeaching) return;
     setDraft('');
@@ -286,6 +327,19 @@ export function MiniCompanionApp() {
               disabled={isTeaching}
               className="max-h-24 flex-1 resize-none bg-transparent py-0.5 text-[13.5px] leading-relaxed text-[#1c1917] placeholder:text-[#8c847c] focus:outline-none disabled:opacity-60"
             />
+            <button
+              type="button"
+              disabled={isTeaching}
+              onClick={toggleVoice}
+              title={isListening ? t.voiceStopTitle : t.voiceStartTitle}
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                isListening
+                  ? 'bg-rose-500 text-white animate-pulse'
+                  : 'text-[#6e6760] hover:bg-[#1c1917]/[0.08] hover:text-[#1c1917]'
+              }`}
+            >
+              {isListening ? <Square className="h-2.5 w-2.5 fill-current" /> : <Mic className="h-3.5 w-3.5" />}
+            </button>
             <button
               type="submit"
               disabled={!draft.trim() || isTeaching}

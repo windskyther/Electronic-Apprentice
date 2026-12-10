@@ -5,6 +5,7 @@ export interface LLMConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  visionModel?: string;
   temperature?: number;
   /** Optional custom fetch (e.g. tauri-plugin-http in Phase 3 or mock fetch in tests) */
   fetchImpl?: typeof fetch;
@@ -324,8 +325,16 @@ export class OpenAICompatibleClient implements LLMClient {
     const fetchFn = this.config.fetchImpl ?? globalThis.fetch;
     const url = resolveCompletionsUrl(this.config.baseUrl);
 
+    const hasImage = messages.some(
+      (m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url')
+    );
+    const effectiveModel =
+      hasImage && this.config.visionModel?.trim()
+        ? this.config.visionModel.trim()
+        : this.config.model;
+
     const body: Record<string, unknown> = {
-      model: this.config.model,
+      model: effectiveModel,
       messages,
       temperature,
       stream: false,

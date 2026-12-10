@@ -13,6 +13,7 @@ import {
   Languages,
   Lightbulb,
   Loader2,
+  PenTool,
   Plus,
   Sigma,
   Sparkles,
@@ -26,6 +27,7 @@ import {
   type HelpLevel,
   type KnowledgeMatch,
   type ReferenceDocument,
+  type SketchCheckResult,
   type StudyAnnotation,
   type StudyAssistResult,
   type StudyCapture,
@@ -33,6 +35,7 @@ import {
 import { useI18n } from '../../i18n/index.js';
 import type { StudySession } from '../../store/db.js';
 import { RichStudyText } from '../RichText/RichStudyText.js';
+import { SketchPadModal } from '../Sketch/SketchPadModal.js';
 
 interface ReaderWorkspaceProps {
   courses: Course[];
@@ -43,6 +46,7 @@ interface ReaderWorkspaceProps {
   activeDocumentId: string | null;
   targetLocation: string | null;
   isAssisting: boolean;
+  isCheckingSketch?: boolean;
   isLaunchingApprentice: boolean;
   getDocumentBlob: (documentId: string) => Promise<Blob | null>;
   onSelectDocument: (documentId: string, location?: string | null) => void;
@@ -66,6 +70,21 @@ interface ReaderWorkspaceProps {
     focusTitle?: string;
     focusExcerpt?: string;
     location?: string;
+  }) => Promise<void>;
+  onCheckSketch: (params: {
+    courseId: string;
+    documentId?: string;
+    imageDataUrl: string;
+    helpLevel: Exclude<HelpLevel, 'L3'>;
+    userNote?: string;
+  }) => Promise<SketchCheckResult>;
+  onSaveSketchCapture: (params: {
+    courseId: string;
+    title: string;
+    extractedMarkdown: string;
+    linkedDocLocation?: string;
+    mediaDataUrl: string;
+    launchApprentice?: boolean;
   }) => Promise<void>;
   onOpenSession: (sessionId: string) => void;
 }
@@ -98,6 +117,7 @@ export function ReaderWorkspace({
   activeDocumentId,
   targetLocation,
   isAssisting,
+  isCheckingSketch = false,
   isLaunchingApprentice,
   getDocumentBlob,
   onSelectDocument,
@@ -105,6 +125,8 @@ export function ReaderWorkspace({
   onAssistSelection,
   onAddAnnotation,
   onLaunchApprentice,
+  onCheckSketch,
+  onSaveSketchCapture,
   onOpenSession,
 }: ReaderWorkspaceProps) {
   const { lang, t } = useI18n();
@@ -126,6 +148,7 @@ export function ReaderWorkspace({
   const [assistError, setAssistError] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [savedToast, setSavedToast] = useState<string | null>(null);
+  const [sketchOpen, setSketchOpen] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [pdfPage, setPdfPage] = useState(1);
@@ -460,6 +483,15 @@ export function ReaderWorkspace({
               )}
             </div>
           )}
+
+          <button
+            type="button"
+            onClick={() => setSketchOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-[#faf6f2] px-3 py-1.5 text-xs font-medium text-[#1c1917] hover:border-[#1c1917] transition-colors cursor-pointer"
+          >
+            <PenTool className="h-3.5 w-3.5" />
+            {t.sketchOpenBtn}
+          </button>
 
           <button
             type="button"
@@ -892,6 +924,51 @@ export function ReaderWorkspace({
           </div>
         </aside>
       </div>
+
+      <SketchPadModal
+        open={sketchOpen}
+        courseName={activeCourse.name}
+        documentTitle={activeDoc.fileName}
+        isChecking={isCheckingSketch}
+        isLaunchingApprentice={isLaunchingApprentice}
+        onClose={() => setSketchOpen(false)}
+        onCheckSketch={({ imageDataUrl, helpLevel: level, userNote }) =>
+          onCheckSketch({
+            courseId: activeCourse.id,
+            documentId: activeDoc.id,
+            imageDataUrl,
+            helpLevel: level,
+            userNote,
+          })
+        }
+        onSaveSketch={async ({ imageDataUrl, userNote, diagnosis, launchApprentice }) => {
+          const baseName = activeDoc.fileName.replace(/\.(pdf|docx|txt|md)$/i, '');
+          const loc =
+            activeDoc.fileType === 'pdf'
+              ? lang === 'en'
+                ? `Page ${pdfPage}`
+                : `第 ${pdfPage} 页`
+              : activeDoc.fileName;
+          const markdownParts: string[] = [];
+          if (userNote) markdownParts.push(userNote);
+          if (diagnosis?.contentMarkdown) markdownParts.push(diagnosis.contentMarkdown);
+          if (markdownParts.length === 0) {
+            markdownParts.push(
+              lang === 'en'
+                ? `Handwritten derivation sketch for ${baseName} (${loc}).`
+                : `「${baseName}」手写推导草稿（${loc}）。`
+            );
+          }
+          await onSaveSketchCapture({
+            courseId: activeCourse.id,
+            title: `${baseName} · ${t.sketchOpenBtn}`,
+            extractedMarkdown: markdownParts.join('\n\n'),
+            linkedDocLocation: `${activeDoc.fileName} · ${loc}`,
+            mediaDataUrl: imageDataUrl,
+            launchApprentice,
+          });
+        }}
+      />
     </div>
   );
 }

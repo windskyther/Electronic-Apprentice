@@ -11,3 +11,4 @@ export * from './study/search.js';
 export * from './study/review.js';
 export * from './study/assist.js';
 export * from './study/router.js';
+export * from './study/capture.js';

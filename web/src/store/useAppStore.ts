@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   ApprenticeBrainSchema,
   ApprenticeEngine,
+  CaptureEngine,
   DemoSimulatorClient,
   OpenAICompatibleClient,
   StudyAssistEngine,
@@ -16,6 +17,7 @@ import {
   scheduleNextReview,
   searchKnowledgeBase,
   type AssistMode,
+  type CaptureKind,
   type Course,
   type CourseCategory,
   type ExamQuestion,
@@ -27,6 +29,7 @@ import {
   type ReferenceDocument,
   type ReviewCard,
   type ReviewQuality,
+  type SketchCheckResult,
   type StudentLevel,
   type StudyAnnotation,
   type StudyAssistResult,
@@ -72,6 +75,7 @@ interface AppState {
   activeDocumentId: string | null;
   readerTargetLocation: string | null;
   activeSessionId: string | null;
+  activeCaptureId: string | null;
   activeTab: WorkspaceTab;
 
   // UI transient states
@@ -81,6 +85,7 @@ interface AppState {
   isExtractingOutline: boolean;
   isAssistingReader: boolean;
   isRoutingHome: boolean;
+  isAnalyzingCapture: boolean;
   errorBanner: string | null;
 
   // Cross-panel highlight & traceback states
@@ -105,6 +110,10 @@ interface AppState {
     files?: Array<{
       draft: ParsedDocumentDraft;
       binaryBlob?: Omit<DocumentBlobRecord, 'documentId'>;
+    }>,
+    images?: Array<{
+      fileName: string;
+      dataUrl: string;
     }>
   ) => Promise<void>;
   clearHomeMessages: () => Promise<void>;
@@ -147,7 +156,33 @@ interface AppState {
     title: string;
     extractedMarkdown: string;
     linkedDocLocation?: string;
+    kind?: CaptureKind;
+    mediaDataUrl?: string;
   }) => Promise<StudyCapture>;
+  openCaptureInspector: (captureId: string | null) => void;
+  captureBoardImage: (params: {
+    courseId: string;
+    imageDataUrl: string;
+    fileName?: string;
+    kind?: Extract<CaptureKind, 'board_photo' | 'problem_photo' | 'sketch'>;
+    hintText?: string;
+    linkedDocLocation?: string;
+    openInspector?: boolean;
+  }) => Promise<StudyCapture>;
+  updateCapture: (
+    captureId: string,
+    patch: Partial<
+      Pick<StudyCapture, 'title' | 'extractedMarkdown' | 'uncertainSpans' | 'uncertainDetails' | 'verified'>
+    >
+  ) => Promise<void>;
+  checkHandwritingSketch: (params: {
+    courseId: string;
+    documentId?: string;
+    imageDataUrl: string;
+    helpLevel: Exclude<HelpLevel, 'L3'>;
+    userNote?: string;
+  }) => Promise<SketchCheckResult>;
+  launchApprenticeFromCapture: (captureId: string) => Promise<StudySession | null>;
   deleteCapture: (captureId: string) => Promise<void>;
   gradeReviewCard: (cardId: string, quality: ReviewQuality) => Promise<void>;
   dismissReviewCard: (cardId: string) => void;
@@ -249,6 +284,7 @@ function buildClient(settings: AppSettings): LLMClient {
     baseUrl: settings.baseUrl,
     apiKey: settings.apiKey,
     model: settings.model,
+    visionModel: settings.visionModel,
     temperature: settings.temperature,
     fetchImpl: getPlatformFetch(),
   });
@@ -299,6 +335,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeDocumentId: null,
   readerTargetLocation: null,
   activeSessionId: null,
+  activeCaptureId: null,
   activeTab: 'chat',
 
   isTeaching: false,
@@ -307,6 +344,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isExtractingOutline: false,
   isAssistingReader: false,
   isRoutingHome: false,
+  isAnalyzingCapture: false,
   errorBanner: null,
 
   highlightedMessageId: null,
@@ -492,19 +530,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     void broadcastCrossWindowSync();
   },
 
-  sendHomeMessage: async (rawText, files = []) => {
+  sendHomeMessage: async (rawText, files = [], images = []) => {
     const text = rawText.trim();
-    if ((!text && files.length === 0) || get().isRoutingHome) return;
+    if ((!text && files.length === 0 && images.length === 0) || get().isRoutingHome) return;
 
     const now = Date.now();
+    const combinedAttachments: Array<{ fileName: string; fileType: string }> = [
+      ...files.map((f) => ({ fileName: f.draft.fileName, fileType: f.draft.fileType })),
+      ...images.map((img) => ({ fileName: img.fileName, fileType: 'image' })),
+    ];
     const userMsg: HomeChatMessage = {
       id: `hm_u_${now}_${Math.random().toString(36).slice(2, 5)}`,
       role: 'user',
       content: text,
-      attachments:
-        files.length > 0
-          ? files.map((f) => ({ fileName: f.draft.fileName, fileType: f.draft.fileType }))
-          : undefined,
+      attachments: combinedAttachments.length > 0 ? combinedAttachments : undefined,
       timestamp: now,
     };
 
@@ -518,6 +557,87 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     try {
       const stateSnap = get();
+      const isEn = stateSnap.settings.language === 'en';
+
+      // Fast multimodal board/problem capture path when images are attached without documents
+      if (images.length > 0 && files.length === 0) {
+        const lowerText = text.toLowerCase();
+        const matchedCourse =
+          stateSnap.courses.find((c) => lowerText && lowerText.includes(c.name.toLowerCase())) ??
+          stateSnap.courses.find((c) => c.id === stateSnap.activeCourseId) ??
+          stateSnap.courses[0];
+        const targetCourseId = matchedCourse?.id;
+
+        if (targetCourseId) {
+          const isProblem = /题|解|算|证明|错|problem|solve|proof|exercise/i.test(text);
+          const createdCaptures: StudyCapture[] = [];
+          for (const img of images) {
+            const cap = await get().captureBoardImage({
+              courseId: targetCourseId,
+              imageDataUrl: img.dataUrl,
+              fileName: img.fileName,
+              kind: isProblem ? 'problem_photo' : 'board_photo',
+              hintText: text || undefined,
+              openInspector: false,
+            });
+            createdCaptures.push(cap);
+          }
+
+          const firstCap = createdCaptures[0];
+          const pendingCount = firstCap?.uncertainDetails?.length ?? firstCap?.uncertainSpans.length ?? 0;
+          const replyLines: string[] = [];
+          if (firstCap) {
+            replyLines.push(`**${firstCap.title}**`);
+            replyLines.push('');
+            replyLines.push(firstCap.extractedMarkdown);
+            if (pendingCount > 0) {
+              replyLines.push('');
+              replyLines.push(
+                isEn
+                  ? `${pendingCount} uncertain span(s) flagged for review.`
+                  : `已标出 ${pendingCount} 处存疑符号，可点下方核对修正。`
+              );
+            }
+          }
+
+          const actions: HomeRouteActionBadge[] = [];
+          if (firstCap) {
+            actions.push({
+              target: 'capture',
+              label:
+                pendingCount > 0
+                  ? isEn
+                    ? `Inspect (${pendingCount})`
+                    : `核对板书 (${pendingCount})`
+                  : isEn
+                    ? 'Inspect Board'
+                    : '核对板书',
+              courseId: targetCourseId,
+              captureId: firstCap.id,
+            });
+          }
+          actions.push({
+            target: 'course',
+            label: matchedCourse?.name || (isEn ? 'Course' : '查看课程'),
+            courseId: targetCourseId,
+          });
+
+          const assistantMsg: HomeChatMessage = {
+            id: `hm_a_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            role: 'assistant',
+            content: replyLines.join('\n'),
+            actions,
+            timestamp: Date.now(),
+          };
+          await db.homeMessages.put(assistantMsg);
+          set((state) => ({
+            homeMessages: [...state.homeMessages, assistantMsg],
+          }));
+          void broadcastCrossWindowSync();
+          return;
+        }
+      }
+
       const courseDocs = stateSnap.documents.filter((d) => d.sessionId === '');
       const searchQuery = [text, ...files.map((f) => f.draft.fileName)].join(' ').trim();
       const knowledgeHits = searchQuery
@@ -535,7 +655,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         : [];
 
       const router = new StudyRouterEngine(buildClient(stateSnap.settings));
-      const isEn = stateSnap.settings.language === 'en';
       const decision = await router.route({
         userText: text,
         language: stateSnap.settings.language,
@@ -591,6 +710,22 @@ export const useAppStore = create<AppState>((set, get) => ({
         importedDocId = imported[0]?.id;
       }
 
+      // 2b. Analyze any attached images alongside files
+      let capturedId: string | undefined;
+      if (images.length > 0 && resolvedCourseId) {
+        for (const img of images) {
+          const cap = await get().captureBoardImage({
+            courseId: resolvedCourseId,
+            imageDataUrl: img.dataUrl,
+            fileName: img.fileName,
+            kind: 'board_photo',
+            hintText: text || undefined,
+            openInspector: false,
+          });
+          if (!capturedId) capturedId = cap.id;
+        }
+      }
+
       // 3. Save quick note if requested
       if (decision.saveNote && resolvedCourseId) {
         await get().addQuickNoteCapture({
@@ -603,6 +738,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       // 4. Prepare route actions & optional auto-navigation target
       const actions: HomeRouteActionBadge[] = [];
       let pendingNavigation: (() => void) | null = null;
+
+      if (capturedId) {
+        actions.push({
+          target: 'capture',
+          label: isEn ? 'Inspect Board' : '核对板书',
+          courseId: resolvedCourseId,
+          captureId: capturedId,
+        });
+      }
 
       const validTargetDocId =
         importedDocId ??
@@ -947,16 +1091,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     void broadcastCrossWindowSync();
   },
 
-  addQuickNoteCapture: async ({ courseId, title, extractedMarkdown, linkedDocLocation }) => {
+  addQuickNoteCapture: async ({
+    courseId,
+    title,
+    extractedMarkdown,
+    linkedDocLocation,
+    kind = 'quick_note',
+    mediaDataUrl,
+  }) => {
     const now = Date.now();
+    const isEn = get().settings.language === 'en';
     const capture: StudyCapture = {
       id: `cap_${now}_${Math.random().toString(36).slice(2, 6)}`,
       courseId,
-      kind: 'quick_note',
-      title: title.trim() || '课堂随手记',
+      kind,
+      title: title.trim() || (isEn ? 'Quick Note' : '课堂随手记'),
       rawText: extractedMarkdown.trim(),
       extractedMarkdown: extractedMarkdown.trim(),
+      mediaDataUrl,
       uncertainSpans: [],
+      uncertainDetails: [],
       verified: true,
       linkedDocLocation,
       createdAt: now,
@@ -974,10 +1128,217 @@ export const useAppStore = create<AppState>((set, get) => ({
     return capture;
   },
 
+  openCaptureInspector: (captureId) => set({ activeCaptureId: captureId }),
+
+  captureBoardImage: async ({
+    courseId,
+    imageDataUrl,
+    fileName,
+    kind = 'board_photo',
+    hintText,
+    linkedDocLocation,
+    openInspector = true,
+  }) => {
+    set({ isAnalyzingCapture: true, errorBanner: null });
+    try {
+      const course = get().courses.find((c) => c.id === courseId);
+      const isEn = get().settings.language === 'en';
+      const engine = new CaptureEngine(buildClient(get().settings));
+      const analysis = await engine.analyzeBoardImage({
+        imageDataUrl,
+        fileName,
+        courseName: course?.name ?? (isEn ? 'Course' : '课程'),
+        kind,
+        hintText,
+        language: get().settings.language,
+      });
+
+      const now = Date.now();
+      const capture: StudyCapture = {
+        id: `cap_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        courseId,
+        kind,
+        title: analysis.title,
+        rawText: analysis.extractedMarkdown,
+        extractedMarkdown: analysis.extractedMarkdown,
+        mediaDataUrl: imageDataUrl,
+        uncertainSpans: analysis.uncertainDetails.map((d) => d.snippet),
+        uncertainDetails: analysis.uncertainDetails,
+        verified: analysis.uncertainDetails.length === 0,
+        linkedDocLocation,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await Promise.all([
+        db.captures.put(capture),
+        db.courses.update(courseId, { updatedAt: now }),
+      ]);
+      set((state) => ({
+        captures: [capture, ...state.captures],
+        courses: state.courses.map((c) => (c.id === courseId ? { ...c, updatedAt: now } : c)),
+        activeCaptureId: openInspector ? capture.id : state.activeCaptureId,
+      }));
+      void broadcastCrossWindowSync();
+      return capture;
+    } catch (err) {
+      set({
+        errorBanner: `${get().settings.language === 'en' ? 'Capture failed: ' : '识别失败：'}${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      });
+      throw err;
+    } finally {
+      set({ isAnalyzingCapture: false });
+    }
+  },
+
+  updateCapture: async (captureId, patch) => {
+    const existing = get().captures.find((c) => c.id === captureId);
+    if (!existing) return;
+    const updated: StudyCapture = {
+      ...existing,
+      ...patch,
+      updatedAt: Date.now(),
+    };
+    await db.captures.put(updated);
+    set((state) => ({
+      captures: state.captures.map((c) => (c.id === captureId ? updated : c)),
+    }));
+    void broadcastCrossWindowSync();
+  },
+
+  checkHandwritingSketch: async ({ courseId, documentId, imageDataUrl, helpLevel, userNote }) => {
+    set({ isAnalyzingCapture: true, errorBanner: null });
+    try {
+      const course = get().courses.find((c) => c.id === courseId);
+      const doc = documentId ? get().documents.find((d) => d.id === documentId) : undefined;
+      const isEn = get().settings.language === 'en';
+      const engine = new CaptureEngine(buildClient(get().settings));
+      return await engine.checkHandwritingSketch({
+        imageDataUrl,
+        courseName: course?.name ?? (isEn ? 'Course' : '课程'),
+        documentTitle: doc?.fileName,
+        helpLevel,
+        userNote,
+        language: get().settings.language,
+      });
+    } finally {
+      set({ isAnalyzingCapture: false });
+    }
+  },
+
+  launchApprenticeFromCapture: async (captureId) => {
+    const capture = get().captures.find((c) => c.id === captureId);
+    if (!capture) return null;
+    const isEn = get().settings.language === 'en';
+    const now = Date.now();
+    const id = `sess_${now}_${Math.random().toString(36).slice(2, 6)}`;
+    let brain = createEmptyBrain(capture.title, '小悟', id, 'intermediate');
+
+    const materialDigest = `[${isEn ? 'Board Capture' : '板书/草稿'} · ${capture.title}]\n${capture.extractedMarkdown}`;
+    let questions: ExamQuestion[] = [];
+    set({ isGeneratingQuestions: true, errorBanner: null });
+    try {
+      const engine = new ApprenticeEngine(buildClient(get().settings));
+      const [qRes, fRes] = await Promise.allSettled([
+        engine.generateQuestions(capture.title, materialDigest, 2),
+        engine.seedFoundation(brain, 'intermediate', materialDigest),
+      ]);
+      if (qRes.status === 'fulfilled') questions = qRes.value;
+      if (fRes.status === 'fulfilled') brain = fRes.value;
+    } catch {
+      // fallback below
+    } finally {
+      set({ isGeneratingQuestions: false });
+    }
+
+    if (questions.length === 0) {
+      questions = [
+        {
+          id: `cap_q1_${now}`,
+          prompt: isEn
+            ? `Based on "${capture.title}", what hidden assumption or boundary condition makes the key derivation valid?`
+            : `结合「${capture.title}」的板书推导，去掉隐含前提后该结论还成立吗？请说明边界条件。`,
+          referenceAnswer: isEn
+            ? 'State the core formula accurately and specify its exact boundary condition.'
+            : '需准确复述核心公式，并说明成立的隐含前提与适用边界。',
+          keyPoints: isEn
+            ? ['Core derivation accurate', 'Boundary conditions explicit']
+            : ['核心公式准确', '边界前提清晰'],
+          targetMisconception: isEn
+            ? 'Memorizing the final formula without checking boundary assumptions'
+            : '只抄下结论而忽略推导前提',
+          sourceCitation: capture.title,
+        },
+      ];
+    }
+
+    const session: StudySession = {
+      id,
+      courseId: capture.courseId,
+      linkedCaptureId: capture.id,
+      linkedLocation: capture.linkedDocLocation,
+      title: capture.title,
+      presetId: null,
+      brain,
+      questions,
+      examHistory: [],
+      lastEmotion: 'curious',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    // Mount synthetic reference document from capture text so Examiner can reference & cite it
+    const syntheticDocId = `doc_cap_${now}_${Math.random().toString(36).slice(2, 5)}`;
+    const syntheticDoc: ReferenceDocument = {
+      id: syntheticDocId,
+      sessionId: id,
+      courseId: capture.courseId,
+      fileName: `${capture.title}.md`,
+      fileType: 'text',
+      pageCount: 1,
+      totalChars: capture.extractedMarkdown.length,
+      chunks: [
+        {
+          id: `chunk_${now}_1`,
+          documentId: syntheticDocId,
+          index: 0,
+          location: capture.linkedDocLocation || (isEn ? 'Board Capture' : '板书原稿'),
+          text: capture.extractedMarkdown,
+        },
+      ],
+      createdAt: now,
+    };
+
+    await Promise.all([db.sessions.put(session), db.documents.put(syntheticDoc)]);
+
+    set((state) => ({
+      sessions: [session, ...state.sessions],
+      documents: [syntheticDoc, ...state.documents],
+      activeSessionId: session.id,
+      activeCourseId: capture.courseId,
+      activeCaptureId: null,
+      activeView: 'apprentice',
+      activeTab: 'chat',
+      selectedQuestionId: session.questions[0]?.id ?? null,
+      draftTeachingText: isEn
+        ? `Let me walk you through "${capture.title}" from the board:`
+        : `我刚整理了「${capture.title}」的板书，我用自己的话给你讲一遍：`,
+      highlightedMessageId: null,
+      highlightedNodeId: null,
+      activeBlamedRuleIds: [],
+      activeBlamedConceptIds: [],
+    }));
+    void broadcastCrossWindowSync();
+    return session;
+  },
+
   deleteCapture: async (captureId) => {
     await db.captures.delete(captureId);
     set((state) => ({
       captures: state.captures.filter((c) => c.id !== captureId),
+      activeCaptureId: state.activeCaptureId === captureId ? null : state.activeCaptureId,
     }));
     void broadcastCrossWindowSync();
   },

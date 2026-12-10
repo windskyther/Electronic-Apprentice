@@ -6,7 +6,7 @@ import type {
   BrainExtractionPatch,
   ExamDiagnosis,
 } from '../brain/schema.js';
-import type { ChatMessage } from '../prompts/index.js';
+import { getMessageText, type ChatMessage } from '../prompts/index.js';
 import type { LLMClient } from './client.js';
 
 function delay(ms: number): Promise<void> {
@@ -43,9 +43,15 @@ export class DemoSimulatorClient implements LLMClient {
     schema: z.ZodType<T, z.ZodTypeDef, unknown>
   ): Promise<T> {
     await delay(350);
-    const sys = messages[0]?.content ?? '';
-    const user = messages[1]?.content ?? '';
+    const sys = getMessageText(messages[0]?.content);
+    const user = getMessageText(messages[1]?.content);
 
+    if (sys.includes('多模态板书识别与核对引擎')) {
+      return schema.parse(this.simulateBoardCapture(user));
+    }
+    if (sys.includes('手写推导诊断引擎')) {
+      return schema.parse(this.simulateSketchCheck(user));
+    }
     if (sys.includes('中枢学习助手与智能路由器')) {
       return schema.parse(this.simulateHomeRouter(user));
     }
@@ -1051,5 +1057,114 @@ export class DemoSimulatorClient implements LLMClient {
       apprenticeStarterMessage: null,
       actionLabel: null,
     };
+  }
+
+  private simulateBoardCapture(userContent: string) {
+    const isEn = userContent.startsWith('语言：en');
+    const course = extractUserBlock(userContent, '课程：', '\n类型：') || '';
+    const hint = extractUserBlock(userContent, '学生补充：') || '';
+    const combined = `${course} ${hint}`;
+
+    if (/递归|HTTP|计网|数据结构|CS|code/i.test(combined)) {
+      return isEn
+        ? {
+            title: 'Board · Recursion Stack Trace',
+            extractedMarkdown: `### Key Notes\n\n\`\`\`python\ndef fib(n: int) -> int:\n    if n <= 1:\n        return n\n    return fib(n - 1) + fib(n - 2)\n\`\`\`\n\n- Time complexity: $O(2^n)$ without memoization\n- Stack depth: $O(n)$`,
+            uncertainDetails: [
+              {
+                snippet: 'if n <= 1:',
+                reason: 'Handwritten inequality symbol slightly blurred (could be `<` or `<=`)',
+                suggestion: 'if n <= 1:',
+              },
+            ],
+            selfCheckPrompt:
+              'Why is the call stack space complexity of naive recursive fib(n) O(n) even though time complexity is O(2^n)?',
+          }
+        : {
+            title: '板书 · 递归时间与栈空间复杂度',
+            extractedMarkdown: `### 课堂板书整理\n\n\`\`\`python\ndef fib(n: int) -> int:\n    if n <= 1:\n        return n\n    return fib(n - 1) + fib(n - 2)\n\`\`\`\n\n- 无记忆化时间复杂度：$O(2^n)$\n- 递归调用栈最大深度：$O(n)$`,
+            uncertainDetails: [
+              {
+                snippet: 'if n <= 1:',
+                reason: '板书不等号反光模糊（疑似 `<` 或 `<=`）',
+                suggestion: 'if n <= 1:',
+              },
+            ],
+            selfCheckPrompt:
+              '为什么朴素递归斐波那契的时间复杂度是 O(2^n)，但调用栈空间复杂度只有 O(n)？',
+          };
+    }
+
+    return isEn
+      ? {
+          title: 'Board · Taylor Expansion Limit',
+          extractedMarkdown: `### Board Formulas\n\n$$\\sin x = x - \\frac{x^3}{6} + o(x^2), \\quad x \\to 0$$\n\n$$\\lim_{x \\to 0} \\frac{\\sin x - x}{x^3} = -\\frac{1}{6}$$\n\n- Match numerator expansion order to denominator power $x^3$.\n- Peano remainder $o(x^3)$ applies only locally as $x \\to 0$.`,
+          uncertainDetails: [
+            {
+              snippet: 'o(x^2)',
+              reason: 'Chalk superscript near board edge blurred (likely 3 matching denominator x^3)',
+              suggestion: 'o(x^3)',
+            },
+            {
+              snippet: '-\\frac{1}{6}',
+              reason: 'Negative sign before fraction is lightly written — please verify',
+              suggestion: '-\\frac{1}{6}',
+            },
+          ],
+          selfCheckPrompt:
+            'Why does replacing sin x with x directly fail in this limit, and what order must we expand to?',
+        }
+      : {
+          title: '板书 · 泰勒展开与三阶极限推导',
+          extractedMarkdown: `### 板书公式转录\n\n$$\\sin x = x - \\frac{x^3}{6} + o(x^2), \\quad x \\to 0$$\n\n$$\\lim_{x \\to 0} \\frac{\\sin x - x}{x^3} = -\\frac{1}{6}$$\n\n- 加减法中一阶主部相消，必须展开至与分母同阶（$3$ 阶）。\n- 佩亚诺余项 $o(x^3)$ 仅适用于局部求极限。`,
+          uncertainDetails: [
+            {
+              snippet: 'o(x^2)',
+              reason: '黑板边缘粉笔上标偏淡，疑似与分母同阶的 3 次余项',
+              suggestion: 'o(x^3)',
+            },
+            {
+              snippet: '-\\frac{1}{6}',
+              reason: '分式前负号笔迹较轻，请对照原图确认符号',
+              suggestion: '-\\frac{1}{6}',
+            },
+          ],
+          selfCheckPrompt: '为什么这里不能用 sin x ~ x 直接代换，而必须展开到三阶？',
+        };
+  }
+
+  private simulateSketchCheck(userContent: string) {
+    const isEn = userContent.startsWith('语言：en');
+    const isL1 = userContent.includes('帮助梯度：L1');
+
+    if (isL1) {
+      return isEn
+        ? {
+            summary: 'L1 Hint: verify sign & boundary assumption in step 2',
+            contentMarkdown: `1. Recheck the sign when expanding the second term in your sketch.\n2. Confirm whether the limit point ($x \\to 0$) or convergence precondition is explicitly stated.`,
+            spottedIssues: ['Potential sign slip in step 2', 'Boundary precondition not written'],
+            selfCheckQuestion: 'What happens to your result if the sign of the cubic term flips?',
+          }
+        : {
+            summary: 'L1 提示：请复核第 2 步符号与隐含前提',
+            contentMarkdown: `1. 重点检查你手写草稿第 2 步展开后的**正负号与阶数**是否对齐；\n2. 补写清楚成立前提（例如趋近点 $x \\to 0$ 或递归边界条件），再决定是否查看完整 L2 核对。`,
+            spottedIssues: ['第 2 步符号或阶数存疑', '未显式写出成立边界'],
+            selfCheckQuestion: '如果去掉这一步默认的前提条件，推导结论还会成立吗？',
+          };
+    }
+
+    return isEn
+      ? {
+          summary: 'L2 Check: step-by-step verification & boundary fix',
+          contentMarkdown: `### Derivation Check\n\n- **Structure**: Your setup targets the right main term.\n- **Fix**: Keep the remainder order consistent with the denominator:\n\n$$\\frac{\\left(x - \\frac{x^3}{6} + o(x^3)\\right) - x}{x^3} = -\\frac{1}{6} + \\frac{o(x^3)}{x^3} \\to -\\frac{1}{6}$$`,
+          spottedIssues: ['Missing explicit remainder term o(x^3)', 'Verify leading minus sign'],
+          selfCheckQuestion: 'Can you re-derive this cleanly without looking at the correction?',
+        }
+      : {
+          summary: 'L2 推导核对：已定位跳步与余项遗漏',
+          contentMarkdown: `### 逐行核对建议\n\n- **思路正确**：主部方向抓得准确；\n- **修正点**：补全同阶余项并核对负号：\n\n$$\\frac{\\left(x - \\frac{x^3}{6} + o(x^3)\\right) - x}{x^3} = -\\frac{1}{6} + \\frac{o(x^3)}{x^3} \\to -\\frac{1}{6}$$`,
+          spottedIssues: ['未显式保留同阶余项 o(x^3)', '请复核结果负号'],
+          selfCheckQuestion: '合上核对结果，你能重新完整写一遍并讲给小悟听吗？',
+        };
   }
 }

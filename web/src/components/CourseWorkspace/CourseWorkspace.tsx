@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpRight,
   BookOpen,
   Bookmark,
   Brain,
+  Camera,
   Check,
+  CheckCircle2,
   FileText,
   FolderPlus,
   Loader2,
+  Mic,
   NotebookPen,
   Plus,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   X,
@@ -28,6 +33,12 @@ import {
   type ParsedDocumentWithBinary,
 } from '../../core/documents/parser.js';
 import { useI18n } from '../../i18n/index.js';
+import {
+  ACCEPTED_IMAGE_EXTENSIONS,
+  compressImageToDataUrl,
+  isSupportedImageFile,
+} from '../../platform/image.js';
+import { startVoiceDictation, type VoiceDictationController } from '../../platform/speech.js';
 import type { StudySession } from '../../store/db.js';
 import { RichStudyText } from '../RichText/RichStudyText.js';
 
@@ -39,6 +50,7 @@ interface CourseWorkspaceProps {
   captures: StudyCapture[];
   sessions: StudySession[];
   isGeneratingQuestions: boolean;
+  isAnalyzingCapture?: boolean;
   onSelectCourse: (courseId: string) => void;
   onCreateCourse: (params: {
     name: string;
@@ -57,6 +69,12 @@ interface CourseWorkspaceProps {
     title: string;
     extractedMarkdown: string;
   }) => Promise<void>;
+  onCaptureBoardImage: (params: {
+    courseId: string;
+    imageDataUrl: string;
+    fileName?: string;
+  }) => Promise<void>;
+  onInspectCapture: (captureId: string) => void;
   onDeleteCapture: (captureId: string) => Promise<void>;
   onOpenSession: (sessionId: string) => void;
   onCreateFreeTalkInCourse: (courseId: string) => Promise<void>;
@@ -85,6 +103,7 @@ export function CourseWorkspace({
   captures,
   sessions,
   isGeneratingQuestions,
+  isAnalyzingCapture = false,
   onSelectCourse,
   onCreateCourse,
   onDeleteCourse,
@@ -94,12 +113,14 @@ export function CourseWorkspace({
   onLaunchApprenticeFromDoc,
   onDeleteAnnotation,
   onAddQuickNote,
+  onCaptureBoardImage,
+  onInspectCapture,
   onDeleteCapture,
   onOpenSession,
   onCreateFreeTalkInCourse,
   onOpenNewApprenticeModal,
 }: CourseWorkspaceProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [subTab, setSubTab] = useState<CourseSubTab>('docs');
   const [onlyTerms, setOnlyTerms] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -110,7 +131,17 @@ export function CourseWorkspace({
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const [noteTitle, setNoteTitle] = useState('');
   const [noteBody, setNoteBody] = useState('');
+  const [isListening, setIsListening] = useState(false);
+  const [interimVoice, setInterimVoice] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const boardPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const voiceCtrlRef = useRef<VoiceDictationController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      voiceCtrlRef.current?.stop();
+    };
+  }, []);
 
   useEffect(() => {
     if (!createOpen) return;
@@ -181,6 +212,12 @@ export function CourseWorkspace({
   const handleSaveNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeCourse || !noteBody.trim()) return;
+    if (isListening) {
+      voiceCtrlRef.current?.stop();
+      voiceCtrlRef.current = null;
+      setIsListening(false);
+      setInterimVoice('');
+    }
     await onAddQuickNote({
       courseId: activeCourse.id,
       title: noteTitle.trim() || t.courseTabNotes,
@@ -188,6 +225,61 @@ export function CourseWorkspace({
     });
     setNoteTitle('');
     setNoteBody('');
+  };
+
+  const handleBoardPhotoSelected = async (fileList: FileList | null) => {
+    if (!activeCourse || !fileList || fileList.length === 0) return;
+    setUploadErr(null);
+    for (const file of Array.from(fileList)) {
+      if (!isSupportedImageFile(file)) continue;
+      try {
+        const dataUrl = await compressImageToDataUrl(file);
+        await onCaptureBoardImage({
+          courseId: activeCourse.id,
+          imageDataUrl: dataUrl,
+          fileName: file.name,
+        });
+      } catch (err) {
+        setUploadErr(err instanceof Error ? err.message : String(err));
+      }
+    }
+  };
+
+  const toggleVoiceNote = () => {
+    if (isListening) {
+      voiceCtrlRef.current?.stop();
+      voiceCtrlRef.current = null;
+      setIsListening(false);
+      setInterimVoice('');
+      return;
+    }
+    setUploadErr(null);
+    const ctrl = startVoiceDictation({
+      lang,
+      onFinalSegment: (seg) => {
+        const now = new Date();
+        const stamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        setNoteBody((prev) =>
+          prev.trim() ? `${prev.trim()}\n- \`${stamp}\` ${seg}` : `- \`${stamp}\` ${seg}`
+        );
+      },
+      onInterim: (interim) => setInterimVoice(interim),
+      onEnd: () => {
+        setIsListening(false);
+        setInterimVoice('');
+        voiceCtrlRef.current = null;
+      },
+      onError: (msg) => {
+        setUploadErr(msg);
+        setIsListening(false);
+        setInterimVoice('');
+        voiceCtrlRef.current = null;
+      },
+    });
+    if (ctrl) {
+      voiceCtrlRef.current = ctrl;
+      setIsListening(true);
+    }
   };
 
   return (
@@ -285,14 +377,6 @@ export function CourseWorkspace({
                     }}
                     className="hidden"
                   />
-                  <button
-                    type="button"
-                    onClick={() => void onCreateFreeTalkInCourse(activeCourse.id)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[#1c1917] bg-[#1c1917] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#332e2b] cursor-pointer"
-                  >
-                    <Brain className="h-3.5 w-3.5 text-amber-300" />
-                    {t.courseApprenticeBtn}
-                  </button>
                 </div>
               </div>
 
@@ -552,12 +636,58 @@ export function CourseWorkspace({
                       placeholder={t.courseNoteBodyPlaceholder}
                       className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] p-3 text-xs leading-relaxed text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
                     />
+                    {isListening && interimVoice && (
+                      <div className="px-1 text-xs italic text-[#9b938b]">{interimVoice}</div>
+                    )}
                     {noteBody.trim() && (
                       <div className="rounded-xl border border-[#efeae4] bg-[#fcfaf7] p-3">
                         <RichStudyText content={noteBody} compact className="text-xs text-[#292524]" />
                       </div>
                     )}
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isAnalyzingCapture}
+                          onClick={() => boardPhotoInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-1.5 text-xs font-medium text-[#1c1917] hover:border-[#1c1917] disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {isAnalyzingCapture ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Camera className="h-3.5 w-3.5" />
+                          )}
+                          {isAnalyzingCapture ? t.captureAnalyzing : t.capturePhotoBtn}
+                        </button>
+                        <input
+                          ref={boardPhotoInputRef}
+                          type="file"
+                          accept={`image/*,${ACCEPTED_IMAGE_EXTENSIONS}`}
+                          onChange={(e) => {
+                            void handleBoardPhotoSelected(e.target.files);
+                            e.target.value = '';
+                          }}
+                          className="hidden"
+                        />
+
+                        <button
+                          type="button"
+                          onClick={toggleVoiceNote}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                            isListening
+                              ? 'border-rose-500 bg-rose-50 text-rose-700 animate-pulse'
+                              : 'border-[#e7e0d9] bg-[#faf6f2] text-[#1c1917] hover:border-[#1c1917]'
+                          }`}
+                        >
+                          {isListening ? (
+                            <Square className="h-3 w-3 fill-current" />
+                          ) : (
+                            <Mic className="h-3.5 w-3.5" />
+                          )}
+                          {isListening ? t.captureStopVoiceBtn : t.captureVoiceBtn}
+                        </button>
+                      </div>
+
                       <button
                         type="submit"
                         disabled={!noteBody.trim()}
@@ -574,28 +704,64 @@ export function CourseWorkspace({
                       {t.courseEmptyNotes}
                     </div>
                   ) : (
-                    courseCaptures.map((cap) => (
-                      <div
-                        key={cap.id}
-                        className="rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow"
-                      >
-                        <div className="mb-2 flex items-center justify-between">
-                          <span className="text-sm font-semibold text-[#1c1917]">{cap.title}</span>
-                          <button
-                            type="button"
-                            onClick={() => void onDeleteCapture(cap.id)}
-                            className="rounded-lg p-1 text-[#9b938b] hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                    courseCaptures.map((cap) => {
+                      const pendingCount = cap.uncertainDetails?.length ?? cap.uncertainSpans.length;
+                      return (
+                        <div
+                          key={cap.id}
+                          onClick={() => onInspectCapture(cap.id)}
+                          className="rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow transition-colors hover:border-[#cfc6bd] cursor-pointer"
+                        >
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="truncate text-sm font-semibold text-[#1c1917]">
+                                {cap.title}
+                              </span>
+                              {pendingCount > 0 ? (
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-medium text-amber-800">
+                                  <AlertTriangle className="h-2.5 w-2.5" />
+                                  {t.capturePendingCount(pendingCount)}
+                                </span>
+                              ) : (
+                                cap.mediaDataUrl && (
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10.5px] font-medium text-emerald-800">
+                                    <CheckCircle2 className="h-2.5 w-2.5" />
+                                    {t.captureVerifiedBadge}
+                                  </span>
+                                )
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void onDeleteCapture(cap.id);
+                              }}
+                              className="rounded-lg p-1 text-[#9b938b] hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="flex gap-3">
+                            {cap.mediaDataUrl && (
+                              <img
+                                src={cap.mediaDataUrl}
+                                alt={cap.title}
+                                className="h-16 w-20 shrink-0 rounded-xl border border-[#e7e0d9] object-cover"
+                              />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <RichStudyText
+                                content={cap.extractedMarkdown}
+                                compact
+                                className="text-xs text-[#3f3a36]"
+                              />
+                            </div>
+                          </div>
                         </div>
-                        <RichStudyText
-                          content={cap.extractedMarkdown}
-                          compact
-                          className="text-xs text-[#3f3a36]"
-                        />
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               )}

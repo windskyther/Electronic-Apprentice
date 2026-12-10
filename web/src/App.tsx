@@ -16,6 +16,7 @@ import {
   PanelLeft,
   Pin,
   RotateCcw,
+  ScanText,
   Settings,
   SquarePen,
   Trash2,
@@ -30,6 +31,7 @@ import {
 } from './components/ApprenticeAvatar/ApprenticeAvatar.js';
 import { BrainGraph } from './components/BrainGraph/BrainGraph.js';
 import { GeFeraMonogram, GeFeraWordmark } from './components/Brand/GeFeraWordmark.js';
+import { CaptureReviewDrawer } from './components/Capture/CaptureReviewDrawer.js';
 import { ChatPanel } from './components/ChatPanel/ChatPanel.js';
 import { CourseWorkspace } from './components/CourseWorkspace/CourseWorkspace.js';
 import { ExamPanel } from './components/ExamPanel/ExamPanel.js';
@@ -92,6 +94,7 @@ export default function App() {
     activeDocumentId,
     readerTargetLocation,
     activeSessionId,
+    activeCaptureId,
     settings,
     activeTab,
     isTeaching,
@@ -100,6 +103,7 @@ export default function App() {
     isExtractingOutline,
     isAssistingReader,
     isRoutingHome,
+    isAnalyzingCapture,
     errorBanner,
     highlightedMessageId,
     highlightedNodeId,
@@ -125,6 +129,11 @@ export default function App() {
     addAnnotation,
     deleteAnnotation,
     addQuickNoteCapture,
+    openCaptureInspector,
+    captureBoardImage,
+    updateCapture,
+    checkHandwritingSketch,
+    launchApprenticeFromCapture,
     deleteCapture,
     gradeReviewCard,
     dismissReviewCard,
@@ -291,6 +300,9 @@ export default function App() {
     }
   };
 
+  const activeCapture = activeCaptureId
+    ? captures.find((c) => c.id === activeCaptureId) ?? null
+    : null;
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0] ?? null;
   const activeSessionDocuments = activeSession
     ? documents.filter((d) => d.sessionId === activeSession.id)
@@ -743,7 +755,9 @@ export default function App() {
                   onSend={sendHomeMessage}
                   onClearMessages={clearHomeMessages}
                   onTriggerAction={(action) => {
-                    if (action.target === 'reader' && action.documentId) {
+                    if (action.target === 'capture' && action.captureId) {
+                      openCaptureInspector(action.captureId);
+                    } else if (action.target === 'reader' && action.documentId) {
                       openDocumentInReader(action.documentId, action.location ?? null);
                     } else if (action.target === 'apprentice' && action.sessionId) {
                       selectSession(action.sessionId);
@@ -785,6 +799,7 @@ export default function App() {
             captures={captures}
             sessions={sessions}
             isGeneratingQuestions={isGeneratingQuestions}
+            isAnalyzingCapture={isAnalyzingCapture}
             onSelectCourse={selectCourse}
             onCreateCourse={async (params) => {
               await createCourse(params);
@@ -804,6 +819,16 @@ export default function App() {
             onAddQuickNote={async (params) => {
               await addQuickNoteCapture(params);
             }}
+            onCaptureBoardImage={async ({ courseId, imageDataUrl, fileName }) => {
+              await captureBoardImage({
+                courseId,
+                imageDataUrl,
+                fileName,
+                kind: 'board_photo',
+                openInspector: true,
+              });
+            }}
+            onInspectCapture={(captureId) => openCaptureInspector(captureId)}
             onDeleteCapture={deleteCapture}
             onOpenSession={selectSession}
             onCreateFreeTalkInCourse={async (courseId) => {
@@ -824,6 +849,7 @@ export default function App() {
             activeDocumentId={activeDocumentId}
             targetLocation={readerTargetLocation}
             isAssisting={isAssistingReader}
+            isCheckingSketch={isAnalyzingCapture}
             isLaunchingApprentice={isGeneratingQuestions}
             getDocumentBlob={getDocumentBlob}
             onSelectDocument={openDocumentInReader}
@@ -832,6 +858,27 @@ export default function App() {
             onAddAnnotation={addAnnotation}
             onLaunchApprentice={async (params) => {
               await launchApprenticeFromDocument(params);
+            }}
+            onCheckSketch={checkHandwritingSketch}
+            onSaveSketchCapture={async ({
+              courseId,
+              title,
+              extractedMarkdown,
+              linkedDocLocation,
+              mediaDataUrl,
+              launchApprentice,
+            }) => {
+              const saved = await addQuickNoteCapture({
+                courseId,
+                title,
+                extractedMarkdown,
+                linkedDocLocation,
+                kind: 'sketch',
+                mediaDataUrl,
+              });
+              if (launchApprentice) {
+                await launchApprenticeFromCapture(saved.id);
+              }
             }}
             onOpenSession={selectSession}
           />
@@ -951,6 +998,17 @@ export default function App() {
                       >
                         <BookOpen className="h-3 w-3 text-amber-700" />
                         {t.readerBackToSource}
+                      </button>
+                    )}
+
+                    {activeSession.linkedCaptureId && (
+                      <button
+                        type="button"
+                        onClick={() => openCaptureInspector(activeSession.linkedCaptureId!)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1c1917] copilot-card-shadow hover:border-[#1c1917] cursor-pointer"
+                      >
+                        <ScanText className="h-3 w-3 text-amber-700" />
+                        {t.captureInspectTitle}
                       </button>
                     )}
 
@@ -1082,6 +1140,8 @@ export default function App() {
                       highlightedMessageId={highlightedMessageId}
                       starterPrompts={activePreset?.starterPrompts ?? []}
                       brainPanelOpen={effectiveBrainOpen}
+                      ttsVoiceURI={settings.ttsVoiceURI}
+                      ttsRate={settings.ttsRate}
                       onDraftChange={setDraftTeachingText}
                       onSend={(text) => void sendTeaching(text)}
                       onAttachDocuments={async (drafts) => {
@@ -1111,6 +1171,8 @@ export default function App() {
                       hasBrainKnowledge={hasBrainContent}
                       linkedDocumentId={activeSession.linkedDocumentId}
                       onOpenLinkedDocument={openDocumentInReader}
+                      linkedCaptureId={activeSession.linkedCaptureId}
+                      onOpenLinkedCapture={(captureId) => openCaptureInspector(captureId)}
                       onSelectQuestion={selectQuestion}
                       onRunExam={(q) => void runExam(q)}
                       onGenerateFromBrain={() => void generateExamQuestionFromBrain()}
@@ -1297,6 +1359,16 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onSave={updateSettings}
         onTestConnection={testConnection}
+      />
+
+      <CaptureReviewDrawer
+        capture={activeCapture}
+        isLaunchingApprentice={isGeneratingQuestions}
+        onClose={() => openCaptureInspector(null)}
+        onUpdate={updateCapture}
+        onLaunchApprentice={async (captureId) => {
+          await launchApprenticeFromCapture(captureId);
+        }}
       />
     </div>
   );

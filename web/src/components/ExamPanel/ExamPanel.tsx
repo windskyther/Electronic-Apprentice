@@ -7,6 +7,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  ScanText,
   Sparkles,
 } from 'lucide-react';
 import type { ApprenticeBrain, ExamQuestion } from '@core/index.js';
@@ -32,6 +33,8 @@ interface ExamPanelProps {
   onBackToTeach: () => void;
   linkedDocumentId?: string;
   onOpenLinkedDocument?: (docId: string, location?: string | null) => void;
+  linkedCaptureId?: string;
+  onOpenLinkedCapture?: (captureId: string) => void;
 }
 
 export function ExamPanel({
@@ -52,6 +55,8 @@ export function ExamPanel({
   onBackToTeach,
   linkedDocumentId,
   onOpenLinkedDocument,
+  linkedCaptureId,
+  onOpenLinkedCapture,
 }: ExamPanelProps) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [customPrompt, setCustomPrompt] = useState('');
@@ -451,6 +456,19 @@ export function ExamPanel({
                       <FileText className="h-4 w-4 text-amber-700" />
                       <span className="mt-2 text-xs font-semibold text-[#1c1917]">
                         {t.examViewSourceBtn}
+                      </span>
+                    </button>
+                  )}
+
+                  {linkedCaptureId && onOpenLinkedCapture && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenLinkedCapture(linkedCaptureId)}
+                      className="group flex min-w-[160px] flex-col items-start justify-between rounded-2xl border border-[#e7e0d9] bg-white p-3.5 text-left copilot-card-shadow transition-all duration-200 hover:-translate-y-0.5 hover:border-[#1c1917] active:scale-[0.985] cursor-pointer"
+                    >
+                      <ScanText className="h-4 w-4 text-amber-700" />
+                      <span className="mt-2 text-xs font-semibold text-[#1c1917]">
+                        {t.examViewCaptureBtn}
                       </span>
                     </button>
                   )}

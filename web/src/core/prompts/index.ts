@@ -8,9 +8,22 @@ import type {
 } from '../brain/schema.js';
 import type { ReferenceExcerpt } from '../documents/chunker.js';
 
+export type ChatMessageContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: string | ChatMessageContentPart[];
+}
+
+export function getMessageText(content: ChatMessage['content'] | undefined): string {
+  if (!content) return '';
+  if (typeof content === 'string') return content;
+  return content
+    .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+    .map((p) => p.text)
+    .join('\n');
 }
 
 const LEVEL_PERSONA_GUIDE: Record<StudentLevel, string> = {

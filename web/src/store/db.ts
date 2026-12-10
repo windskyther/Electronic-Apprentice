@@ -32,6 +32,7 @@ export interface StudySession {
   id: string;
   courseId?: string;
   linkedDocumentId?: string;
+  linkedCaptureId?: string;
   linkedLocation?: string;
   title: string;
   mode?: SessionMode;
@@ -60,6 +61,9 @@ export interface AppSettings {
   baseUrl: string;
   apiKey: string;
   model: string;
+  visionModel?: string;
+  ttsVoiceURI?: string;
+  ttsRate?: number;
   temperature: number;
 }
 
@@ -70,6 +74,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   baseUrl: 'https://api.deepseek.com/v1',
   apiKey: '',
   model: 'deepseek-chat',
+  visionModel: '',
+  ttsVoiceURI: '',
+  ttsRate: 1.05,
   temperature: 0.2,
 };
 

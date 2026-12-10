@@ -262,8 +262,49 @@ export interface Translations {
   readerSavedTermToast: string;
   readerBackToSource: string;
   examViewSourceBtn: string;
+  examViewCaptureBtn: string;
   codeCopy: string;
   codeCopied: string;
+  // Week 2: Capture, Sketchpad & Voice
+  settingsVisionModel: string;
+  settingsVisionPlaceholder: string;
+  settingsVoiceLabel: string;
+  settingsVoiceAuto: string;
+  settingsVoiceRate: string;
+  settingsVoicePreview: string;
+  settingsVoiceSample: string;
+  capturePhotoBtn: string;
+  captureVoiceBtn: string;
+  captureStopVoiceBtn: string;
+  captureInspectTitle: string;
+  capturePendingCount: (n: number) => string;
+  captureVerifiedBadge: string;
+  captureVerifyBtn: string;
+  captureApplyFix: string;
+  captureEditTab: string;
+  capturePreviewTab: string;
+  captureZoomHint: string;
+  captureQuizBtn: string;
+  captureAnalyzing: string;
+  sketchOpenBtn: string;
+  sketchTitle: string;
+  sketchPen: string;
+  sketchHighlighter: string;
+  sketchEraser: string;
+  sketchUndo: string;
+  sketchClear: string;
+  sketchGrid: string;
+  sketchNotePlaceholder: string;
+  sketchCheckL1: string;
+  sketchCheckL2: string;
+  sketchSaveBtn: string;
+  sketchQuizBtn: string;
+  voiceStartTitle: string;
+  voiceStopTitle: string;
+  voiceListening: string;
+  ttsOnTitle: string;
+  ttsOffTitle: string;
+  homeReviewCaptureBtn: string;
 }
 
 const zh: Translations = {
@@ -542,8 +583,48 @@ const zh: Translations = {
   readerSavedTermToast: '已存术语',
   readerBackToSource: '原文',
   examViewSourceBtn: '查看原文 →',
+  examViewCaptureBtn: '查看板书 →',
   codeCopy: '复制',
   codeCopied: '已复制',
+  settingsVisionModel: '视觉模型（可选）',
+  settingsVisionPlaceholder: '留空则复用主模型',
+  settingsVoiceLabel: '朗读音色',
+  settingsVoiceAuto: '自动优选',
+  settingsVoiceRate: '语速',
+  settingsVoicePreview: '试听',
+  settingsVoiceSample: '你好，我是小悟，你可以用自己的话把刚学的知识点讲给我听。',
+  capturePhotoBtn: '拍板书',
+  captureVoiceBtn: '语音',
+  captureStopVoiceBtn: '停止',
+  captureInspectTitle: '核对板书',
+  capturePendingCount: (n) => `${n} 处待核对`,
+  captureVerifiedBadge: '已核验',
+  captureVerifyBtn: '确认核验',
+  captureApplyFix: '采用',
+  captureEditTab: '编辑',
+  capturePreviewTab: '预览',
+  captureZoomHint: '点击缩放原图',
+  captureQuizBtn: '考小悟',
+  captureAnalyzing: '识别中…',
+  sketchOpenBtn: '草稿',
+  sketchTitle: '推导草稿',
+  sketchPen: '钢笔',
+  sketchHighlighter: '荧光',
+  sketchEraser: '橡皮',
+  sketchUndo: '撤销',
+  sketchClear: '清空',
+  sketchGrid: '网格',
+  sketchNotePlaceholder: '补充说明（可选）',
+  sketchCheckL1: 'L1 提示',
+  sketchCheckL2: 'L2 核对',
+  sketchSaveBtn: '存草稿',
+  sketchQuizBtn: '考小悟',
+  voiceStartTitle: '语音输入',
+  voiceStopTitle: '停止录音',
+  voiceListening: '正在听写…',
+  ttsOnTitle: '关闭朗读',
+  ttsOffTitle: '开启朗读',
+  homeReviewCaptureBtn: '核对板书',
 };
 
 const en: Translations = {
@@ -822,8 +903,48 @@ const en: Translations = {
   readerSavedTermToast: 'Saved term',
   readerBackToSource: 'Source',
   examViewSourceBtn: 'View Source →',
+  examViewCaptureBtn: 'View Board →',
   codeCopy: 'Copy',
   codeCopied: 'Copied',
+  settingsVisionModel: 'Vision Model (optional)',
+  settingsVisionPlaceholder: 'Leave blank to reuse primary model',
+  settingsVoiceLabel: 'Voice',
+  settingsVoiceAuto: 'Auto (Best)',
+  settingsVoiceRate: 'Speed',
+  settingsVoicePreview: 'Test',
+  settingsVoiceSample: 'Hi, I am XiaoWu. Explain what you just learned in your own words.',
+  capturePhotoBtn: 'Board Photo',
+  captureVoiceBtn: 'Voice',
+  captureStopVoiceBtn: 'Stop',
+  captureInspectTitle: 'Inspect Capture',
+  capturePendingCount: (n) => `${n} to check`,
+  captureVerifiedBadge: 'Verified',
+  captureVerifyBtn: 'Mark Verified',
+  captureApplyFix: 'Apply',
+  captureEditTab: 'Edit',
+  capturePreviewTab: 'Preview',
+  captureZoomHint: 'Click to zoom',
+  captureQuizBtn: 'Quiz',
+  captureAnalyzing: 'Analyzing…',
+  sketchOpenBtn: 'Sketch',
+  sketchTitle: 'Derivation Sketch',
+  sketchPen: 'Pen',
+  sketchHighlighter: 'Highlight',
+  sketchEraser: 'Eraser',
+  sketchUndo: 'Undo',
+  sketchClear: 'Clear',
+  sketchGrid: 'Grid',
+  sketchNotePlaceholder: 'Note (optional)',
+  sketchCheckL1: 'L1 Hint',
+  sketchCheckL2: 'L2 Check',
+  sketchSaveBtn: 'Save',
+  sketchQuizBtn: 'Quiz',
+  voiceStartTitle: 'Voice input',
+  voiceStopTitle: 'Stop listening',
+  voiceListening: 'Listening…',
+  ttsOnTitle: 'Mute speech',
+  ttsOffTitle: 'Read aloud',
+  homeReviewCaptureBtn: 'Inspect Board',
 };
 
 const DICTIONARIES: Record<AppLanguage, Translations> = { zh, en };

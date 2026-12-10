@@ -34,6 +34,12 @@ export interface StudyAnnotation {
 
 export type CaptureKind = 'board_photo' | 'problem_photo' | 'audio' | 'sketch' | 'quick_note';
 
+export interface UncertainSpanItem {
+  snippet: string;
+  reason: string;
+  suggestion?: string;
+}
+
 export interface StudyCapture {
   id: string;
   courseId: string;
@@ -43,6 +49,7 @@ export interface StudyCapture {
   rawText: string;
   extractedMarkdown: string;
   uncertainSpans: string[];
+  uncertainDetails?: UncertainSpanItem[];
   verified: boolean;
   linkedDocLocation?: string;
   createdAt: number;

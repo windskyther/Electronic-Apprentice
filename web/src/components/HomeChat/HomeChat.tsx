@@ -8,8 +8,11 @@ import {
   FileText,
   FolderKanban,
   Loader2,
+  Mic,
   Paperclip,
   RotateCcw,
+  ScanText,
+  Square,
   X,
 } from 'lucide-react';
 import {
@@ -26,8 +29,20 @@ import {
   type ParsedDocumentWithBinary,
 } from '../../core/documents/parser.js';
 import { useI18n } from '../../i18n/index.js';
+import {
+  ACCEPTED_IMAGE_EXTENSIONS,
+  compressImageToDataUrl,
+  isSupportedImageFile,
+} from '../../platform/image.js';
+import { startVoiceDictation, type VoiceDictationController } from '../../platform/speech.js';
 import { GeFeraWordmark } from '../Brand/GeFeraWordmark.js';
 import { RichStudyText } from '../RichText/RichStudyText.js';
+
+export interface StagedHomeImage {
+  id: string;
+  fileName: string;
+  dataUrl: string;
+}
 
 interface HomeChatProps {
   messages: HomeChatMessage[];
@@ -35,7 +50,11 @@ interface HomeChatProps {
   reviewCards: ReviewCard[];
   dismissedReviewIds: string[];
   isRouting: boolean;
-  onSend: (text: string, files: ParsedDocumentWithBinary[]) => Promise<void>;
+  onSend: (
+    text: string,
+    files: ParsedDocumentWithBinary[],
+    images: Array<{ fileName: string; dataUrl: string }>
+  ) => Promise<void>;
   onClearMessages: () => Promise<void>;
   onTriggerAction: (action: HomeRouteActionBadge) => void;
   onOpenCitation: (citation: NonNullable<HomeChatMessage['citations']>[number]) => void;
@@ -48,6 +67,7 @@ const ACTION_ICON = {
   course: FolderKanban,
   reader: BookOpen,
   apprentice: Brain,
+  capture: ScanText,
 };
 
 function stripMathMarkers(raw: string): string {
@@ -75,10 +95,13 @@ export function HomeChat({
   onDismissReviewCard,
   onReviewWithApprentice,
 }: HomeChatProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [draft, setDraft] = useState('');
   const [stagedFiles, setStagedFiles] = useState<ParsedDocumentWithBinary[]>([]);
+  const [stagedImages, setStagedImages] = useState<StagedHomeImage[]>([]);
   const [isParsing, setIsParsing] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [interimVoice, setInterimVoice] = useState('');
   const [fileErr, setFileErr] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [activeReviewId, setActiveReviewId] = useState<string | null>(null);
@@ -88,6 +111,7 @@ export function HomeChat({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const closeDrawerTimerRef = useRef<number | null>(null);
+  const voiceCtrlRef = useRef<VoiceDictationController | null>(null);
 
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
   const dueCards = useMemo(() => {
@@ -125,6 +149,7 @@ export function HomeChat({
       if (closeDrawerTimerRef.current !== null) {
         window.clearTimeout(closeDrawerTimerRef.current);
       }
+      voiceCtrlRef.current?.stop();
     };
   }, []);
 
@@ -143,10 +168,20 @@ export function HomeChat({
     setIsParsing(true);
     setFileErr(null);
     const parsed: ParsedDocumentWithBinary[] = [];
+    const imgs: StagedHomeImage[] = [];
     const errors: string[] = [];
     for (const f of arr) {
       try {
-        parsed.push(await parseUploadedFileWithBinary(f));
+        if (isSupportedImageFile(f)) {
+          const dataUrl = await compressImageToDataUrl(f);
+          imgs.push({
+            id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            fileName: f.name,
+            dataUrl,
+          });
+        } else {
+          parsed.push(await parseUploadedFileWithBinary(f));
+        }
       } catch (err) {
         errors.push(err instanceof Error ? err.message : String(err));
       }
@@ -154,21 +189,70 @@ export function HomeChat({
     if (parsed.length > 0) {
       setStagedFiles((prev) => [...prev, ...parsed]);
     }
+    if (imgs.length > 0) {
+      setStagedImages((prev) => [...prev, ...imgs]);
+    }
     if (errors.length > 0) {
       setFileErr(errors.join('; '));
     }
     setIsParsing(false);
   };
 
+  const toggleVoice = () => {
+    if (isListening) {
+      voiceCtrlRef.current?.stop();
+      voiceCtrlRef.current = null;
+      setIsListening(false);
+      setInterimVoice('');
+      return;
+    }
+    setFileErr(null);
+    const ctrl = startVoiceDictation({
+      lang,
+      onFinalSegment: (seg) => {
+        setDraft((prev) => (prev.trim() ? `${prev.trim()} ${seg}` : seg));
+      },
+      onInterim: (interim) => setInterimVoice(interim),
+      onEnd: () => {
+        setIsListening(false);
+        setInterimVoice('');
+        voiceCtrlRef.current = null;
+      },
+      onError: (msg) => {
+        setFileErr(msg);
+        setIsListening(false);
+        setInterimVoice('');
+        voiceCtrlRef.current = null;
+      },
+    });
+    if (ctrl) {
+      voiceCtrlRef.current = ctrl;
+      setIsListening(true);
+    }
+  };
+
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (isListening) {
+      voiceCtrlRef.current?.stop();
+      voiceCtrlRef.current = null;
+      setIsListening(false);
+      setInterimVoice('');
+    }
     const text = draft.trim();
-    if ((!text && stagedFiles.length === 0) || isRouting || isParsing) return;
+    if ((!text && stagedFiles.length === 0 && stagedImages.length === 0) || isRouting || isParsing) {
+      return;
+    }
     const filesToSend = stagedFiles;
+    const imagesToSend = stagedImages.map((img) => ({
+      fileName: img.fileName,
+      dataUrl: img.dataUrl,
+    }));
     setDraft('');
     setStagedFiles([]);
+    setStagedImages([]);
     setFileErr(null);
-    await onSend(text, filesToSend);
+    await onSend(text, filesToSend, imagesToSend);
   };
 
   const openReviewDrawer = (cardId: string) => {
@@ -391,8 +475,28 @@ export function HomeChat({
         </div>
       )}
 
-      {stagedFiles.length > 0 && (
+      {(stagedFiles.length > 0 || stagedImages.length > 0) && (
         <div className="mb-2 flex flex-wrap gap-1.5">
+          {stagedImages.map((img) => (
+            <span
+              key={img.id}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-[#faf6f2] py-0.5 pr-2 pl-1 text-[11px] font-medium text-[#1c1917]"
+            >
+              <img
+                src={img.dataUrl}
+                alt={img.fileName}
+                className="h-5 w-5 rounded-full object-cover"
+              />
+              <span className="max-w-[140px] truncate">{img.fileName}</span>
+              <button
+                type="button"
+                onClick={() => setStagedImages((prev) => prev.filter((x) => x.id !== img.id))}
+                className="rounded-full p-0.5 text-[#9b938b] hover:bg-[#e8e1da] hover:text-[#1c1917] cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
           {stagedFiles.map((item) => (
             <span
               key={item.draft.id}
@@ -412,6 +516,10 @@ export function HomeChat({
             </span>
           ))}
         </div>
+      )}
+
+      {isListening && interimVoice && (
+        <div className="mb-1 px-1 text-xs italic text-[#9b938b]">{interimVoice}</div>
       )}
 
       <textarea
@@ -448,18 +556,36 @@ export function HomeChat({
             ref={fileInputRef}
             type="file"
             multiple
-            accept={ACCEPTED_DOCUMENT_EXTENSIONS}
+            accept={`${ACCEPTED_DOCUMENT_EXTENSIONS},${ACCEPTED_IMAGE_EXTENSIONS}`}
             onChange={(e) => {
               if (e.target.files) void handleStageFiles(e.target.files);
               e.target.value = '';
             }}
             className="hidden"
           />
+
+          <button
+            type="button"
+            disabled={isRouting}
+            onClick={toggleVoice}
+            title={isListening ? t.voiceStopTitle : t.voiceStartTitle}
+            className={`flex h-8 w-8 items-center justify-center rounded-full border transition-all active:scale-95 disabled:opacity-50 cursor-pointer ${
+              isListening
+                ? 'border-rose-500 bg-rose-50 text-rose-600 animate-pulse'
+                : 'border-[#e7e0d9] bg-white text-[#44403c] hover:bg-[#f5f0eb] hover:text-[#1c1917]'
+            }`}
+          >
+            {isListening ? <Square className="h-3 w-3 fill-current" /> : <Mic className="h-3.5 w-3.5" />}
+          </button>
         </div>
 
         <button
           type="submit"
-          disabled={(!draft.trim() && stagedFiles.length === 0) || isRouting || isParsing}
+          disabled={
+            (!draft.trim() && stagedFiles.length === 0 && stagedImages.length === 0) ||
+            isRouting ||
+            isParsing
+          }
           className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all hover:bg-[#332e2b] active:scale-90 disabled:cursor-not-allowed disabled:bg-[#e7e0d9] disabled:text-[#a8a29e] cursor-pointer"
         >
           {isRouting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}

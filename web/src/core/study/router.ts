@@ -7,10 +7,11 @@ import type { Course, CourseCategory, KnowledgeMatch } from './types.js';
 export type HomeRouteTarget = 'none' | 'course' | 'reader' | 'apprentice';
 
 export interface HomeRouteActionBadge {
-  target: Exclude<HomeRouteTarget, 'none'>;
+  target: Exclude<HomeRouteTarget, 'none'> | 'capture';
   label: string;
   courseId?: string;
   documentId?: string;
+  captureId?: string;
   location?: string | null;
   sessionId?: string;
 }
