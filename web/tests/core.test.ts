@@ -838,6 +838,38 @@ describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist
 
     const globalHits = searchKnowledgeBase('307 POST 重定向', pool, { topK: 5 });
     expect(globalHits.some((m) => m.courseId === 'course_stem_csnet')).toBe(true);
+
+    // Unrelated query (e.g. merge sort) must NOT match filler bigrams like "顺序/问题/关于"
+    const noisePool = {
+      ...pool,
+      documents: [
+        ...pool.documents,
+        {
+          id: 'doc_linear_order',
+          sessionId: '',
+          courseId: 'course_stem_calculus',
+          fileName: '题目顺序的线性对应.md',
+          fileType: 'text' as const,
+          pageCount: 1,
+          totalChars: 40,
+          chunks: [
+            {
+              id: 'ch_lo_1',
+              documentId: 'doc_linear_order',
+              index: 0,
+              location: '第 1 节',
+              text: '关于题目顺序的线性对应关系与常见问题整理。',
+            },
+          ],
+          createdAt: 1_700_000_000_000,
+        },
+      ],
+    };
+    const mergeSortHits = searchKnowledgeBase('讲一下关于归并排序的问题', noisePool, {
+      topK: 4,
+      minScore: 1.05,
+    });
+    expect(mergeSortHits).toHaveLength(0);
   });
 
   it('schedules SM-2 spaced repetition intervals accurately across ratings', () => {

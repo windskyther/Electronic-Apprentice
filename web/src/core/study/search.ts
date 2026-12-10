@@ -28,6 +28,38 @@ export interface KnowledgeSearchOptions {
   excludeDocumentId?: string;
   onlyCourseId?: string;
   topK?: number;
+  minScore?: number;
+}
+
+const ENGLISH_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'about', 'what', 'when',
+  'where', 'which', 'who', 'whom', 'whose', 'why', 'how', 'can', 'could', 'would', 'should',
+  'please', 'help', 'explain', 'tell', 'give', 'show', 'make', 'does', 'did', 'are', 'was',
+  'were', 'been', 'being', 'have', 'has', 'had', 'not', 'but', 'you', 'your', 'our', 'their',
+  'question', 'problem', 'course', 'note', 'notes', 'file', 'document', 'study',
+]);
+
+const CJK_STOP_BIGRAMS = new Set([
+  '什么', '怎么', '如何', '为什么', '请问', '帮我', '一下', '一个', '这个', '那个', '问题',
+  '关于', '可以', '能否', '知道', '理解', '讲解', '解释', '介绍', '告诉', '感觉', '好像',
+  '就是', '不是', '没有', '但是', '如果', '因为', '所以', '以及', '或者', '自己', '我们',
+  '你们', '他们', '这里', '那里', '时候', '方面', '情况', '内容', '资料', '文档', '课程',
+  '学习', '笔记', '题目', '答案', '思路', '步骤', '方法', '原理', '概念', '知识', '区别',
+  '关系', '意思', '作用', '特点', '例子', '简单', '详细', '具体', '主要', '基本', '常见',
+  '一下', '一些', '一点', '哪些', '多少', '是否', '需要', '应该', '应该', '如何', '怎样',
+]);
+
+const CJK_PARTICLE_EDGE = /^[的了呢吗吧啊呀哦嗯么是在有和与对把被给让请帮我你他它这那什怎为哪啥]|[的了呢吗吧啊呀哦嗯么是在有和与对把被给让请帮我你他它这那什怎为哪啥]$/;
+
+function isMeaningfulQueryToken(tok: string): boolean {
+  if (!tok) return false;
+  if (/^[a-z0-9_]+$/.test(tok)) {
+    return tok.length >= 2 && !ENGLISH_STOPWORDS.has(tok);
+  }
+  if (tok.length === 1) return false;
+  if (CJK_STOP_BIGRAMS.has(tok)) return false;
+  if (CJK_PARTICLE_EDGE.test(tok)) return false;
+  return true;
 }
 
 interface IndexedEntry {
@@ -43,6 +75,7 @@ interface IndexedEntry {
   snippet: string;
   status?: 'solid' | 'vague' | 'flawed';
   tokens: Map<string, number>;
+  titleTokens: Set<string>;
 }
 
 /**
@@ -65,7 +98,7 @@ export function searchKnowledgeBase(
   const docFreq = new Map<string, number>();
 
   const pushEntry = (
-    raw: Omit<IndexedEntry, 'tokens'>,
+    raw: Omit<IndexedEntry, 'tokens' | 'titleTokens'>,
     searchableText: string
   ) => {
     if (options.onlyCourseId && raw.courseId !== options.onlyCourseId) return;
@@ -81,7 +114,8 @@ export function searchKnowledgeBase(
     for (const uniq of tf.keys()) {
       docFreq.set(uniq, (docFreq.get(uniq) ?? 0) + 1);
     }
-    entries.push({ ...raw, tokens: tf });
+    const titleTokens = new Set(tokenizeForSearch(`${raw.title} ${raw.location}`));
+    entries.push({ ...raw, tokens: tf, titleTokens });
   };
 
   for (const doc of pool.documents) {
@@ -179,15 +213,19 @@ export function searchKnowledgeBase(
 
   if (entries.length === 0) return [];
 
-  const queryTokens = Array.from(new Set(tokenizeForSearch(cleanQuery))).slice(0, 64);
+  const queryTokens = Array.from(
+    new Set(tokenizeForSearch(cleanQuery).filter(isMeaningfulQueryToken))
+  ).slice(0, 64);
   if (queryTokens.length === 0) return [];
 
+  const minScore = options.minScore ?? 0.85;
   const totalEntries = entries.length;
   const matches: KnowledgeMatch[] = [];
 
   for (const entry of entries) {
     let score = 0;
     let matchedTokens = 0;
+    let strongTokenHits = 0;
 
     for (const qt of queryTokens) {
       const count = entry.tokens.get(qt) ?? 0;
@@ -196,11 +234,19 @@ export function searchKnowledgeBase(
         const df = docFreq.get(qt) ?? 1;
         const idf = Math.log((totalEntries + 1) / (df + 0.5)) + 1;
         const lenBoost = qt.length >= 3 ? 1.35 : 1;
-        score += (1 + Math.log(count)) * idf * lenBoost;
+        const titleBoost = entry.titleTokens.has(qt) ? 1.4 : 1;
+        if (entry.titleTokens.has(qt) || qt.length >= 4) {
+          strongTokenHits += 1;
+        }
+        score += (1 + Math.log(count)) * idf * lenBoost * titleBoost;
       }
     }
 
     if (score <= 0) continue;
+
+    // Require >= 2 meaningful token hits on multi-token queries unless a high-specificity/title term matched
+    const minHitsRequired = queryTokens.length >= 3 && strongTokenHits === 0 ? 2 : 1;
+    if (matchedTokens < minHitsRequired) continue;
 
     // Slight bonus for curated user annotations and apprentice brain reflections
     const sourceBoost =
@@ -215,7 +261,7 @@ export function searchKnowledgeBase(
     );
     const normalizedScore = Number(((score * sourceBoost) / Math.sqrt(queryTokens.length)).toFixed(3));
 
-    if (matchedTokens >= 1 && normalizedScore > 0.35) {
+    if (normalizedScore >= minScore) {
       matches.push({
         id: entry.id,
         courseId: entry.courseId,

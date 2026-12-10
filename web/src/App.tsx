@@ -88,6 +88,8 @@ export default function App() {
     captures,
     reviewCards,
     dismissedReviewIds,
+    homeConversations,
+    activeHomeConversationId,
     homeMessages,
     activeView,
     activeCourseId,
@@ -120,6 +122,9 @@ export default function App() {
     setDraftTeachingText,
     clearError,
     sendHomeMessage,
+    selectHomeConversation,
+    startNewHomeConversation,
+    deleteHomeConversation,
     clearHomeMessages,
     selectCourse,
     createCourse,
@@ -164,6 +169,8 @@ export default function App() {
   } = useAppStore();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [chatHistoryOpen, setChatHistoryOpen] = useState(false);
+  const chatHoverTimerRef = useRef<number | null>(null);
   const [brainPanelOpen, setBrainPanelOpen] = useState(false);
   const [userToggledBrain, setUserToggledBrain] = useState(false);
   const [brainWidth, setBrainWidth] = useState<number>(loadInitialBrainWidth);
@@ -209,6 +216,46 @@ export default function App() {
     }, VIEW_SLIDE_DURATION_MS);
     return () => window.clearTimeout(timer);
   }, [viewTransition?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (chatHoverTimerRef.current !== null) {
+        window.clearTimeout(chatHoverTimerRef.current);
+      }
+    };
+  }, []);
+
+  const openChatHistory = () => {
+    if (chatHoverTimerRef.current !== null) {
+      window.clearTimeout(chatHoverTimerRef.current);
+      chatHoverTimerRef.current = null;
+    }
+    setChatHistoryOpen(true);
+  };
+
+  const scheduleCloseChatHistory = () => {
+    if (chatHoverTimerRef.current !== null) {
+      window.clearTimeout(chatHoverTimerRef.current);
+    }
+    chatHoverTimerRef.current = window.setTimeout(() => {
+      chatHoverTimerRef.current = null;
+      setChatHistoryOpen(false);
+    }, 170);
+  };
+
+  const closeChatHistoryNow = () => {
+    if (chatHoverTimerRef.current !== null) {
+      window.clearTimeout(chatHoverTimerRef.current);
+      chatHoverTimerRef.current = null;
+    }
+    setChatHistoryOpen(false);
+  };
+
+  useEffect(() => {
+    if (activeView !== 'today') {
+      closeChatHistoryNow();
+    }
+  }, [activeView]);
 
   useEffect(() => {
     document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
@@ -451,6 +498,16 @@ export default function App() {
         </button>
 
         <div className="flex items-center gap-1.5">
+          {activeView === 'today' && (
+            <button
+              type="button"
+              onClick={() => setChatHistoryOpen((v) => !v)}
+              className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#e7e0d9] bg-white text-[#44403c] cursor-pointer"
+              title={t.homeChatsTitle}
+            >
+              <PanelLeft className="h-4 w-4" />
+            </button>
+          )}
           {activeView === 'apprentice' && activeSession && (
             <>
               <button
@@ -492,8 +549,8 @@ export default function App() {
       </header>
 
       {/* Desktop / Tablet Slim Left Navigation Rail (>= md) */}
-      <aside className="z-20 hidden w-[62px] shrink-0 flex-col items-center justify-between border-r border-[#e7e0d9] bg-[#f3eeea] py-3 md:flex">
-        <div className="flex flex-col items-center gap-1.5">
+      <aside className="z-40 hidden w-[62px] shrink-0 flex-col items-center justify-between border-r border-[#e7e0d9] bg-[#f3eeea] py-3 md:flex">
+        <div className="flex w-full flex-col items-center gap-1.5">
           {/* ge-fēra Monogram Brand Seal */}
           <button
             type="button"
@@ -508,33 +565,47 @@ export default function App() {
           {primaryNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeView === item.id;
+            const isChatNav = item.id === 'today';
             return (
-              <button
+              <div
                 key={item.id}
-                type="button"
-                onClick={() => setActiveView(item.id)}
-                title={item.label}
-                className={`relative flex w-11 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
-                  active
-                    ? 'bg-[#1c1917] text-white copilot-card-shadow'
-                    : 'text-[#57534e] hover:bg-[#e8e1da] hover:text-[#1c1917]'
-                }`}
+                onMouseEnter={
+                  isChatNav && activeView === 'today' ? openChatHistory : closeChatHistoryNow
+                }
+                onMouseLeave={
+                  isChatNav && activeView === 'today' ? scheduleCloseChatHistory : undefined
+                }
+                className="flex w-full justify-center"
               >
-                <Icon
-                  className={`h-[17px] w-[17px] ${
-                    item.id === 'apprentice' && active ? 'text-amber-300' : ''
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView(item.id);
+                    if (!isChatNav) closeChatHistoryNow();
+                  }}
+                  title={item.label}
+                  className={`relative flex w-11 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
+                    active
+                      ? 'bg-[#1c1917] text-white copilot-card-shadow'
+                      : 'text-[#57534e] hover:bg-[#e8e1da] hover:text-[#1c1917]'
                   }`}
-                  strokeWidth={1.8}
-                />
-                <span className="text-[9.5px] font-medium leading-none">{item.label}</span>
-                {item.badge && (
-                  <span
-                    className={`absolute right-1.5 top-1 h-2 w-2 rounded-full ${
-                      item.id === 'apprentice' ? 'bg-rose-500 animate-pulse' : 'bg-amber-500'
+                >
+                  <Icon
+                    className={`h-[17px] w-[17px] ${
+                      item.id === 'apprentice' && active ? 'text-amber-300' : ''
                     }`}
+                    strokeWidth={1.8}
                   />
-                )}
-              </button>
+                  <span className="text-[9.5px] font-medium leading-none">{item.label}</span>
+                  {item.badge && (
+                    <span
+                      className={`absolute right-1.5 top-1 h-2 w-2 rounded-full ${
+                        item.id === 'apprentice' ? 'bg-rose-500 animate-pulse' : 'bg-amber-500'
+                      }`}
+                    />
+                  )}
+                </button>
+              </div>
             );
           })}
 
@@ -700,6 +771,82 @@ export default function App() {
               }`}
             />
           </button>
+        </div>
+      </aside>
+
+      {/* Hover-Expandable Chat History Drawer (Only active in Chat view) */}
+      {isMobileViewport && chatHistoryOpen && activeView === 'today' && (
+        <div
+          onClick={closeChatHistoryNow}
+          className="animate-ea-fade-in fixed inset-0 z-30 bg-[#1c1917]/20 backdrop-blur-[1px] md:hidden"
+        />
+      )}
+      <aside
+        aria-hidden={!(chatHistoryOpen && activeView === 'today')}
+        onMouseEnter={
+          !isMobileViewport && activeView === 'today' ? openChatHistory : undefined
+        }
+        onMouseLeave={
+          !isMobileViewport && activeView === 'today' ? scheduleCloseChatHistory : undefined
+        }
+        className={`fixed inset-y-0 left-0 z-[35] flex w-[256px] flex-col border-r border-[#e7e0d9] bg-[#f7f3ee]/98 backdrop-blur-md shadow-[10px_0_28px_-10px_rgba(28,25,23,0.14)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] md:left-[62px] ${
+          chatHistoryOpen && activeView === 'today'
+            ? 'translate-x-0 opacity-100'
+            : 'pointer-events-none -translate-x-3 opacity-0'
+        }`}
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-[#e7e0d9] px-4 py-3.5">
+          <span className="text-xs font-semibold text-[#1c1917]">{t.homeChatsTitle}</span>
+          <button
+            type="button"
+            onClick={() => {
+              startNewHomeConversation();
+              closeChatHistoryNow();
+            }}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#1c1917] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#332e2b] cursor-pointer"
+          >
+            <SquarePen className="h-3 w-3" />
+            {t.homeNewChat}
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+          {homeConversations.length === 0 ? (
+            <div className="px-3 py-8 text-center text-xs text-[#9b938b]">
+              {t.homeChatsEmpty}
+            </div>
+          ) : (
+            homeConversations.map((conv) => {
+              const active = conv.id === activeHomeConversationId && activeView === 'today';
+              return (
+                <div
+                  key={conv.id}
+                  onClick={() => {
+                    selectHomeConversation(conv.id);
+                    closeChatHistoryNow();
+                  }}
+                  className={`group flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-white text-[#1c1917] copilot-card-shadow'
+                      : 'text-[#57534e] hover:bg-[#efeae4] hover:text-[#1c1917]'
+                  }`}
+                >
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium">{conv.title}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void deleteHomeConversation(conv.id);
+                    }}
+                    title={t.homeDeleteChat}
+                    className="rounded p-1 text-[#9b938b] opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })
+          )}
         </div>
       </aside>
 

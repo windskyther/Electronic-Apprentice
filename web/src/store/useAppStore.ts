@@ -45,6 +45,7 @@ import {
   type AppSettings,
   type DocumentBlobRecord,
   type ExamRecord,
+  type HomeConversation,
   type StudySession,
 } from './db.js';
 import { z } from 'zod';
@@ -63,6 +64,8 @@ interface AppState {
   reviewCards: ReviewCard[];
   dismissedReviewIds: string[];
   artifacts: StudyArtifact[];
+  homeConversations: HomeConversation[];
+  activeHomeConversationId: string | null;
   homeMessages: HomeChatMessage[];
 
   // Signature Electronic Apprentice entities
@@ -106,7 +109,7 @@ interface AppState {
   setDraftTeachingText: (text: string) => void;
   clearError: () => void;
 
-  // Home AI Orchestrator Chat
+  // Home AI Orchestrator Chat (Multi-Conversation)
   sendHomeMessage: (
     text: string,
     files?: Array<{
@@ -118,6 +121,9 @@ interface AppState {
       dataUrl: string;
     }>
   ) => Promise<void>;
+  selectHomeConversation: (conversationId: string) => void;
+  startNewHomeConversation: () => void;
+  deleteHomeConversation: (conversationId: string) => Promise<void>;
   clearHomeMessages: () => Promise<void>;
 
   // Course & Library actions
@@ -278,6 +284,26 @@ function saveDismissedReviewIds(ids: string[]): void {
   }
 }
 
+function deriveConversationTitle(
+  text: string,
+  attachments?: Array<{ fileName: string; fileType: string }>,
+  isEn = false
+): string {
+  const cleaned = text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[$#*`_>~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned) {
+    return cleaned.length > 24 ? `${cleaned.slice(0, 24)}…` : cleaned;
+  }
+  const firstFile = attachments?.[0]?.fileName?.trim();
+  if (firstFile) {
+    return firstFile.length > 24 ? `${firstFile.slice(0, 24)}…` : firstFile;
+  }
+  return isEn ? 'New Chat' : '新对话';
+}
+
 function buildClient(settings: AppSettings): LLMClient {
   if (settings.mode === 'demo' || !settings.baseUrl.trim()) {
     return new DemoSimulatorClient();
@@ -328,6 +354,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   reviewCards: [],
   dismissedReviewIds: loadDismissedReviewIds(),
   artifacts: [],
+  homeConversations: [],
+  activeHomeConversationId: null,
   homeMessages: [],
   sessions: [],
   settings: DEFAULT_SETTINGS,
@@ -371,7 +399,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       savedCaptures,
       savedReviewCards,
       savedArtifacts,
-      savedHomeMessages,
+      savedHomeConversations,
+      legacyHomeMessages,
     ] = await Promise.all([
       db.courses.orderBy('updatedAt').reverse().toArray(),
       db.sessions.orderBy('updatedAt').reverse().toArray(),
@@ -380,8 +409,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       db.captures.orderBy('createdAt').reverse().toArray(),
       db.reviewCards.orderBy('nextReviewAt').toArray(),
       db.artifacts.orderBy('updatedAt').reverse().toArray(),
+      db.homeConversations.orderBy('updatedAt').reverse().toArray(),
       db.homeMessages.orderBy('timestamp').toArray(),
     ]);
+
+    // Smooth v4 -> v5 migration: preserve legacy single home chat as a saved conversation
+    if (savedHomeConversations.length === 0 && legacyHomeMessages.length > 0) {
+      const firstUser = legacyHomeMessages.find((m) => m.role === 'user') ?? legacyHomeMessages[0];
+      const migratedConv: HomeConversation = {
+        id: `hconv_${firstUser.timestamp}_${Math.random().toString(36).slice(2, 6)}`,
+        title: deriveConversationTitle(
+          firstUser.content,
+          firstUser.attachments,
+          savedSettings.language === 'en'
+        ),
+        messages: legacyHomeMessages,
+        createdAt: legacyHomeMessages[0].timestamp,
+        updatedAt: legacyHomeMessages[legacyHomeMessages.length - 1].timestamp,
+      };
+      await Promise.all([db.homeConversations.put(migratedConv), db.homeMessages.clear()]);
+      savedHomeConversations = [migratedConv];
+    }
 
     // Seed starter courses on brand-new install or upgrade from v0.3.0
     if (rawCourses.length === 0) {
@@ -456,6 +504,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       null;
     const latestExam = picked ? picked.examHistory[picked.examHistory.length - 1] : undefined;
 
+    const initialHomeConv = savedHomeConversations[0] ?? null;
+
     set({
       initialized: true,
       settings: savedSettings,
@@ -466,7 +516,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       captures: savedCaptures,
       reviewCards: savedReviewCards,
       artifacts: savedArtifacts,
-      homeMessages: savedHomeMessages,
+      homeConversations: savedHomeConversations,
+      activeHomeConversationId: initialHomeConv?.id ?? null,
+      homeMessages: initialHomeConv?.messages ?? [],
       activeCourseId: rawCourses[0]?.id ?? null,
       activeDocumentId: documents[0]?.id ?? null,
       activeSessionId: picked?.id ?? null,
@@ -483,21 +535,33 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().isTeaching || get().isExamining || get().isGeneratingQuestions) return;
     const rawSavedSettings = await db.settings.get('default');
     const savedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...rawSavedSettings, id: 'default' };
-    const [courses, sessions, savedDocs, annotations, captures, reviewCards, artifacts, homeMessages] =
-      await Promise.all([
-        db.courses.orderBy('updatedAt').reverse().toArray(),
-        db.sessions.orderBy('updatedAt').reverse().toArray(),
-        db.documents.orderBy('createdAt').reverse().toArray(),
-        db.annotations.orderBy('createdAt').reverse().toArray(),
-        db.captures.orderBy('createdAt').reverse().toArray(),
-        db.reviewCards.orderBy('nextReviewAt').toArray(),
-        db.artifacts.orderBy('updatedAt').reverse().toArray(),
-        db.homeMessages.orderBy('timestamp').toArray(),
-      ]);
+    const [
+      courses,
+      sessions,
+      savedDocs,
+      annotations,
+      captures,
+      reviewCards,
+      artifacts,
+      homeConversations,
+    ] = await Promise.all([
+      db.courses.orderBy('updatedAt').reverse().toArray(),
+      db.sessions.orderBy('updatedAt').reverse().toArray(),
+      db.documents.orderBy('createdAt').reverse().toArray(),
+      db.annotations.orderBy('createdAt').reverse().toArray(),
+      db.captures.orderBy('createdAt').reverse().toArray(),
+      db.reviewCards.orderBy('nextReviewAt').toArray(),
+      db.artifacts.orderBy('updatedAt').reverse().toArray(),
+      db.homeConversations.orderBy('updatedAt').reverse().toArray(),
+    ]);
     const currentId = get().activeSessionId;
     const active =
       (currentId ? sessions.find((s) => s.id === currentId) : undefined) ?? sessions[0] ?? null;
     const latestExam = active ? active.examHistory[active.examHistory.length - 1] : undefined;
+    const currentHomeId = get().activeHomeConversationId;
+    const activeHomeConv = currentHomeId
+      ? homeConversations.find((c) => c.id === currentHomeId) ?? null
+      : null;
 
     set({
       settings: savedSettings,
@@ -508,7 +572,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       captures,
       reviewCards,
       artifacts,
-      homeMessages,
+      homeConversations,
+      activeHomeConversationId: activeHomeConv?.id ?? (currentHomeId ? null : null),
+      homeMessages: activeHomeConv?.messages ?? [],
       activeCourseId:
         courses.find((c) => c.id === get().activeCourseId)?.id ?? courses[0]?.id ?? null,
       activeSessionId: active?.id ?? null,
@@ -528,10 +594,43 @@ export const useAppStore = create<AppState>((set, get) => ({
   setDraftTeachingText: (text) => set({ draftTeachingText: text }),
   clearError: () => set({ errorBanner: null }),
 
-  clearHomeMessages: async () => {
-    await db.homeMessages.clear();
-    set({ homeMessages: [] });
+  selectHomeConversation: (conversationId) => {
+    const conv = get().homeConversations.find((c) => c.id === conversationId);
+    if (!conv) return;
+    set({
+      activeHomeConversationId: conv.id,
+      homeMessages: conv.messages,
+      activeView: 'today',
+      errorBanner: null,
+    });
+  },
+
+  startNewHomeConversation: () => {
+    set({
+      activeHomeConversationId: null,
+      homeMessages: [],
+      streamingHomeReply: '',
+      activeView: 'today',
+      errorBanner: null,
+    });
+  },
+
+  deleteHomeConversation: async (conversationId) => {
+    await db.homeConversations.delete(conversationId);
+    const remaining = get().homeConversations.filter((c) => c.id !== conversationId);
+    const wasActive = get().activeHomeConversationId === conversationId;
+    const nextActive = wasActive ? remaining[0] ?? null : null;
+    set((state) => ({
+      homeConversations: remaining,
+      activeHomeConversationId: wasActive ? nextActive?.id ?? null : state.activeHomeConversationId,
+      homeMessages: wasActive ? nextActive?.messages ?? [] : state.homeMessages,
+    }));
     void broadcastCrossWindowSync();
+  },
+
+  clearHomeMessages: async () => {
+    // Starts a fresh conversation while keeping prior conversations saved in history
+    get().startNewHomeConversation();
   },
 
   sendHomeMessage: async (rawText, files = [], images = []) => {
@@ -539,6 +638,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if ((!text && files.length === 0 && images.length === 0) || get().isRoutingHome) return;
 
     const now = Date.now();
+    const isEnInit = get().settings.language === 'en';
     const combinedAttachments: Array<{ fileName: string; fileType: string }> = [
       ...files.map((f) => ({ fileName: f.draft.fileName, fileType: f.draft.fileType })),
       ...images.map((img) => ({ fileName: img.fileName, fileType: 'image' })),
@@ -551,14 +651,59 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: now,
     };
 
-    const previousMessages = get().homeMessages;
+    const existingConv = get().activeHomeConversationId
+      ? get().homeConversations.find((c) => c.id === get().activeHomeConversationId) ?? null
+      : null;
+    const previousMessages = existingConv?.messages ?? [];
+    const targetConvId =
+      existingConv?.id ?? `hconv_${now}_${Math.random().toString(36).slice(2, 6)}`;
+    const updatedConvWithUser: HomeConversation = existingConv
+      ? {
+          ...existingConv,
+          messages: [...existingConv.messages, userMsg],
+          updatedAt: now,
+        }
+      : {
+          id: targetConvId,
+          title: deriveConversationTitle(text, userMsg.attachments, isEnInit),
+          messages: [userMsg],
+          createdAt: now,
+          updatedAt: now,
+        };
+
     set((state) => ({
-      homeMessages: [...state.homeMessages, userMsg],
+      homeConversations: [
+        updatedConvWithUser,
+        ...state.homeConversations.filter((c) => c.id !== targetConvId),
+      ],
+      activeHomeConversationId: targetConvId,
+      homeMessages: updatedConvWithUser.messages,
       isRoutingHome: true,
       streamingHomeReply: '',
       errorBanner: null,
     }));
-    await db.homeMessages.put(userMsg);
+    await db.homeConversations.put(updatedConvWithUser);
+
+    const persistAssistantMsg = async (assistantMsg: HomeChatMessage) => {
+      const latestConv =
+        get().homeConversations.find((c) => c.id === targetConvId) ?? updatedConvWithUser;
+      const finalConv: HomeConversation = {
+        ...latestConv,
+        messages: [...latestConv.messages, assistantMsg],
+        updatedAt: assistantMsg.timestamp,
+      };
+      await db.homeConversations.put(finalConv);
+      set((state) => ({
+        homeConversations: [
+          finalConv,
+          ...state.homeConversations.filter((c) => c.id !== targetConvId),
+        ],
+        homeMessages:
+          state.activeHomeConversationId === targetConvId ? finalConv.messages : state.homeMessages,
+        streamingHomeReply: '',
+      }));
+      void broadcastCrossWindowSync();
+    };
 
     try {
       const stateSnap = get();
@@ -634,11 +779,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             actions,
             timestamp: Date.now(),
           };
-          await db.homeMessages.put(assistantMsg);
-          set((state) => ({
-            homeMessages: [...state.homeMessages, assistantMsg],
-          }));
-          void broadcastCrossWindowSync();
+          await persistAssistantMsg(assistantMsg);
           return;
         }
       }
@@ -655,7 +796,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               captures: stateSnap.captures,
               sessions: stateSnap.sessions,
             },
-            { topK: 4 }
+            { topK: 4, minScore: 1.05 }
           )
         : [];
 
@@ -856,10 +997,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
       }
 
-      // Attach concise deduplicated citations from knowledge base hits
-      const citations = knowledgeHits
+      // Only attach citations explicitly confirmed as relevant by the router LLM (deduped against actions)
+      const actionDocIds = new Set(
+        actions.map((a) => a.documentId).filter((id): id is string => Boolean(id))
+      );
+      const actionSessionIds = new Set(
+        actions.map((a) => a.sessionId).filter((id): id is string => Boolean(id))
+      );
+      const approvedIndices = Array.from(new Set(decision.relevantHitIndices ?? []));
+      const citations = approvedIndices
+        .map((idx) => knowledgeHits[idx - 1])
+        .filter((h): h is NonNullable<typeof h> => Boolean(h && (h.documentId || h.sessionId)))
+        .filter((h) => {
+          if (h.documentId && actionDocIds.has(h.documentId)) return false;
+          if (h.sessionId && actionSessionIds.has(h.sessionId)) return false;
+          return true;
+        })
         .slice(0, 2)
-        .filter((h) => Boolean(h.documentId || h.sessionId))
         .map((h) => ({
           title: h.title,
           courseId: h.courseId,
@@ -877,12 +1031,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         timestamp: Date.now(),
       };
 
-      await db.homeMessages.put(assistantMsg);
-      set((state) => ({
-        homeMessages: [...state.homeMessages, assistantMsg],
-        streamingHomeReply: '',
-      }));
-      void broadcastCrossWindowSync();
+      await persistAssistantMsg(assistantMsg);
 
       if (pendingNavigation) {
         const nav = pendingNavigation;

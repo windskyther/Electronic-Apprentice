@@ -10,9 +10,9 @@ import {
   Loader2,
   Mic,
   Paperclip,
-  RotateCcw,
   ScanText,
   Square,
+  SquarePen,
   X,
 } from 'lucide-react';
 import {
@@ -661,7 +661,7 @@ export function HomeChat({
           title={t.homeNewChat}
           className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-[#78716c] transition-colors hover:bg-[#efeae4] hover:text-[#1c1917] cursor-pointer"
         >
-          <RotateCcw className="h-3 w-3" />
+          <SquarePen className="h-3 w-3" />
           {t.homeNewChat}
         </button>
       </div>

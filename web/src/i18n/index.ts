@@ -194,6 +194,9 @@ export interface Translations {
   homeDropOverlay: string;
   homeAttachTitle: string;
   homeNewChat: string;
+  homeChatsTitle: string;
+  homeChatsEmpty: string;
+  homeDeleteChat: string;
   homeDismissReview: string;
   reviewDrawerTitle: string;
   reviewShowAnswer: string;
@@ -512,6 +515,9 @@ const zh: Translations = {
   homeDropOverlay: '松开添加资料',
   homeAttachTitle: '上传资料',
   homeNewChat: '新对话',
+  homeChatsTitle: '对话记录',
+  homeChatsEmpty: '暂无对话',
+  homeDeleteChat: '删除对话',
   homeDismissReview: '隐藏此项',
   reviewDrawerTitle: '复习',
   reviewShowAnswer: '查看解析',
@@ -832,6 +838,9 @@ const en: Translations = {
   homeDropOverlay: 'Drop files to attach',
   homeAttachTitle: 'Attach files',
   homeNewChat: 'New Chat',
+  homeChatsTitle: 'Chats',
+  homeChatsEmpty: 'No chats yet',
+  homeDeleteChat: 'Delete chat',
   homeDismissReview: 'Dismiss',
   reviewDrawerTitle: 'Review',
   reviewShowAnswer: 'Show Answer',

@@ -1018,6 +1018,7 @@ export class DemoSimulatorClient implements LLMClient {
         apprenticeTopic: null,
         apprenticeStarterMessage: null,
         actionLabel: isEn ? 'Open Source' : '对照原文',
+        relevantHitIndices: userContent.includes('[1]') ? [1] : [],
       };
     }
 
@@ -1037,6 +1038,7 @@ export class DemoSimulatorClient implements LLMClient {
         apprenticeTopic: null,
         apprenticeStarterMessage: null,
         actionLabel: isEn ? 'Open Notes' : '打开讲义',
+        relevantHitIndices: userContent.includes('[1]') ? [1] : [],
       };
     }
 
@@ -1056,6 +1058,7 @@ export class DemoSimulatorClient implements LLMClient {
         apprenticeTopic: null,
         apprenticeStarterMessage: null,
         actionLabel: isEn ? 'Open Notes' : '打开讲义',
+        relevantHitIndices: userContent.includes('[1]') ? [1] : [],
       };
     }
 

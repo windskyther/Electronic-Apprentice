@@ -110,6 +110,14 @@ export const HomeRouteDecisionSchema = z.object({
   apprenticeTopic: NullableStr,
   apprenticeStarterMessage: NullableStr,
   actionLabel: NullableStr,
+  relevantHitIndices: z
+    .preprocess((v) => {
+      if (!Array.isArray(v)) return [];
+      return v
+        .map((n) => (typeof n === 'number' ? n : Number.parseInt(String(n), 10)))
+        .filter((n) => Number.isInteger(n) && n >= 1);
+    }, z.array(z.number().int().positive()))
+    .default([]),
 });
 
 export type HomeRouteDecision = z.infer<typeof HomeRouteDecisionSchema>;
@@ -197,6 +205,7 @@ export function buildHomeRouterMessages(ctx: HomeRouteContext): ChatMessage[] {
 - 若用户上传了资料文件：必须匹配最合适的已有课程 targetCourseId（或若完全属于新学科则填写 newCourse），并根据用户意图路由到 "reader"（默认精读）、"apprentice"（若明确要考小悟/排雷）或 "course"（若只要求归档整理）。
 - 若用户明确发出跳转指令（如“打开…精读”“去教小悟”“帮我建一门课并进入” / "open reader", "quiz my AI student", "create course"），设 autoNavigate: true；若只是问答或顺手记一条笔记，设 autoNavigate: false。
 - 只允许引用下方列表中真实存在的 targetCourseId / targetDocumentId / targetSessionId，严禁编造 ID。
+- **严禁强行关联无关资料**：若用户提问的主题在已有课程资料或【本地知识库检索命中】中没有直接对应内容（例如问一个尚未入库的算法/概念），必须把 targetDocumentId、targetSessionId、actionLabel 均设为 null，并把 relevantHitIndices 设为 []！只有真正强相关且回复中可对照的命中才填入 relevantHitIndices。
 - 回复 reply 必须简洁凝练，不要说废话或自我吹嘘。
 
 请严格输出合法 JSON（务必把 "reply" 放在第一个字段）：
@@ -212,7 +221,8 @@ export function buildHomeRouterMessages(ctx: HomeRouteContext): ChatMessage[] {
   "saveNote": { "title": "笔记标题", "contentMarkdown": "整理好的笔记/公式内容" } 或 null,
   "apprenticeTopic": "新建小悟课题名或 null",
   "apprenticeStarterMessage": "若用户已在对话里直接开始讲知识点，可提取供小悟首轮接收，否则 null",
-  "actionLabel": "简短跳转按钮文案（如 进入课程 / 打开精读 / 去教小悟 或 Open Reader / View Course / Teach Student）或 null"
+  "actionLabel": "简短跳转按钮文案（仅在需要跳转或存在强相关原文时填写，否则 null）",
+  "relevantHitIndices": [1]
 }`,
     },
     {

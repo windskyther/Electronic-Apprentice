@@ -52,6 +52,14 @@ export interface DocumentBlobRecord {
   size: number;
 }
 
+export interface HomeConversation {
+  id: string;
+  title: string;
+  messages: HomeChatMessage[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export type AppLanguage = 'zh' | 'en';
 
 export interface AppSettings {
@@ -91,6 +99,7 @@ class ApprenticeDatabase extends Dexie {
   reviewCards!: EntityTable<ReviewCard, 'id'>;
   artifacts!: EntityTable<StudyArtifact, 'id'>;
   homeMessages!: EntityTable<HomeChatMessage, 'id'>;
+  homeConversations!: EntityTable<HomeConversation, 'id'>;
 
   constructor() {
     super('ElectronicApprenticeDB');
@@ -125,6 +134,19 @@ class ApprenticeDatabase extends Dexie {
       reviewCards: 'id, courseId, nextReviewAt, sourceType',
       artifacts: 'id, courseId, kind, updatedAt',
       homeMessages: 'id, timestamp',
+    });
+    this.version(5).stores({
+      sessions: 'id, updatedAt, presetId, courseId',
+      settings: 'id',
+      documents: 'id, sessionId, courseId, createdAt',
+      documentBlobs: 'documentId',
+      courses: 'id, updatedAt, category',
+      annotations: 'id, courseId, documentId, isTerm, createdAt',
+      captures: 'id, courseId, kind, createdAt',
+      reviewCards: 'id, courseId, nextReviewAt, sourceType',
+      artifacts: 'id, courseId, kind, updatedAt',
+      homeMessages: 'id, timestamp',
+      homeConversations: 'id, updatedAt',
     });
   }
 }
