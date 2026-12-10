@@ -9,11 +9,13 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
-import type { ExamQuestion } from '@core/index.js';
+import type { ApprenticeBrain, ExamQuestion } from '@core/index.js';
+import { useI18n } from '../../i18n/index.js';
 import type { ExamRecord } from '../../store/db.js';
 
 interface ExamPanelProps {
   apprenticeName: string;
+  brain: ApprenticeBrain;
   questions: ExamQuestion[];
   selectedQuestionId: string | null;
   examHistory: ExamRecord[];
@@ -31,6 +33,7 @@ interface ExamPanelProps {
 
 export function ExamPanel({
   apprenticeName,
+  brain,
   questions,
   selectedQuestionId,
   examHistory,
@@ -48,9 +51,28 @@ export function ExamPanel({
   const [showAddForm, setShowAddForm] = useState(false);
   const [customPrompt, setCustomPrompt] = useState('');
   const [customAnswer, setCustomAnswer] = useState('');
+  const { lang, t } = useI18n();
 
   const selectedQuestion =
     questions.find((q) => q.id === selectedQuestionId) ?? questions[0] ?? null;
+
+  const conceptById = new Map(brain.concepts.map((c) => [c.id, c]));
+  const ruleById = new Map(brain.rules.map((r) => [r.id, r]));
+
+  const formatRuleTag = (rid: string) => {
+    const rule = ruleById.get(rid);
+    if (!rule) return t.examRuleFallback;
+    const relatedLabel = rule.relatedConceptIds
+      .map((cid) => conceptById.get(cid)?.label)
+      .find(Boolean);
+    const snippet =
+      rule.statement.length > 14 ? `${rule.statement.slice(0, 14)}…` : rule.statement;
+    return relatedLabel ? `${relatedLabel} · ${snippet}` : snippet;
+  };
+
+  const formatConceptTag = (cid: string) => {
+    return conceptById.get(cid)?.label ?? t.examConceptFallback;
+  };
 
   const latestRecordForQuestion =
     [...examHistory].reverse().find((r) => r.question.id === selectedQuestion?.id) ??
@@ -65,7 +87,7 @@ export function ExamPanel({
       prompt: customPrompt.trim(),
       referenceAnswer: customAnswer.trim(),
       keyPoints: [],
-      targetMisconception: '自定义考题',
+      targetMisconception: lang === 'en' ? 'Custom Question' : '自定义考题',
     });
     setCustomPrompt('');
     setCustomAnswer('');
@@ -94,7 +116,7 @@ export function ExamPanel({
                       : 'border border-[#e7e0d9] bg-white text-[#44403c] hover:border-[#cfc6bd]'
                   }`}
                 >
-                  考题 {idx + 1}
+                  {t.examQuestionTab(idx + 1)}
                   {passed && (
                     <Check
                       className={`h-3.5 w-3.5 ${active ? 'text-emerald-300' : 'text-emerald-600'}`}
@@ -116,7 +138,7 @@ export function ExamPanel({
                 ) : (
                   <Sparkles className="h-3.5 w-3.5" />
                 )}
-                {isGeneratingQuestions ? '出题中…' : '现出一题'}
+                {isGeneratingQuestions ? t.examGeneratingBtn : t.examGenerateBtn}
               </button>
             )}
 
@@ -126,7 +148,7 @@ export function ExamPanel({
               className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#d6cec6] px-3 py-1.5 text-xs font-medium text-[#6e6760] transition-colors duration-200 hover:border-[#1c1917] hover:text-[#1c1917] cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
-              自定义出题
+              {t.examCustomBtn}
             </button>
           </div>
         </div>
@@ -141,14 +163,14 @@ export function ExamPanel({
               type="text"
               value={customPrompt}
               onChange={(e) => setCustomPrompt(e.target.value)}
-              placeholder="输入考题题干…"
+              placeholder={t.examCustomPromptPlaceholder}
               className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3.5 py-2 text-xs text-[#1c1917] transition-colors focus:border-[#1c1917] focus:bg-white focus:outline-none"
             />
             <input
               type="text"
               value={customAnswer}
               onChange={(e) => setCustomAnswer(e.target.value)}
-              placeholder="输入标准参考答案"
+              placeholder={t.examCustomAnswerPlaceholder}
               className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3.5 py-2 text-xs text-[#1c1917] transition-colors focus:border-[#1c1917] focus:bg-white focus:outline-none"
             />
             <div className="flex justify-end gap-2">
@@ -157,13 +179,13 @@ export function ExamPanel({
                 onClick={() => setShowAddForm(false)}
                 className="rounded-lg px-3 py-1.5 text-xs text-[#6e6760] transition-colors hover:bg-[#f3eeea] cursor-pointer"
               >
-                取消
+                {t.examCancel}
               </button>
               <button
                 type="submit"
                 className="rounded-lg bg-[#1c1917] px-3.5 py-1.5 text-xs font-medium text-white transition-all hover:bg-[#332e2b] active:scale-95 cursor-pointer"
               >
-                加入题库
+                {t.examAddToBank}
               </button>
             </div>
           </form>
@@ -173,7 +195,7 @@ export function ExamPanel({
         {!selectedQuestion && (
           <div className="animate-ea-fade-up rounded-2xl border border-[#e7e0d9] bg-white px-6 py-10 text-center copilot-card-shadow">
             <p className="text-sm font-medium text-[#1c1917]">
-              {hasBrainKnowledge ? '按当前聊过的内容现出一道陷阱题' : '先回去聊几句再出题'}
+              {hasBrainKnowledge ? t.examEmptyHasBrain : t.examEmptyNoBrain}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               {hasBrainKnowledge && onGenerateFromBrain ? (
@@ -188,7 +210,7 @@ export function ExamPanel({
                   ) : (
                     <Sparkles className="h-3.5 w-3.5" />
                   )}
-                  {isGeneratingQuestions ? '生成考题中…' : '现出一题'}
+                  {isGeneratingQuestions ? t.examGeneratingLong : t.examGenerateBtn}
                 </button>
               ) : (
                 <button
@@ -197,7 +219,7 @@ export function ExamPanel({
                   className="inline-flex items-center gap-1.5 rounded-full bg-[#1c1917] px-5 py-2 text-xs font-medium text-white transition-all duration-200 hover:bg-[#332e2b] active:scale-[0.97] cursor-pointer"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
-                  回去开聊
+                  {t.examBackToChat}
                 </button>
               )}
 
@@ -207,7 +229,7 @@ export function ExamPanel({
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-4 py-2 text-xs font-medium text-[#44403c] transition-colors hover:border-[#1c1917] hover:text-[#1c1917] cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
-                自定义出题
+                {t.examCustomBtn}
               </button>
             </div>
           </div>
@@ -231,7 +253,7 @@ export function ExamPanel({
                   </span>
                 )}
                 {selectedQuestion.targetMisconception && (
-                  <span>考点边界检测：{selectedQuestion.targetMisconception}</span>
+                  <span>{t.examTargetMisconception(selectedQuestion.targetMisconception)}</span>
                 )}
               </div>
             )}
@@ -246,12 +268,12 @@ export function ExamPanel({
                 {isExamining ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    闭卷推理与判卷中…
+                    {t.examRunningBtn}
                   </>
                 ) : (
                   <>
                     <RefreshCw className="h-3.5 w-3.5" />
-                    派{apprenticeName}闭卷作答
+                    {t.examRunBtn(apprenticeName)}
                   </>
                 )}
               </button>
@@ -265,7 +287,7 @@ export function ExamPanel({
             <section className="animate-ea-fade-up space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-base font-bold text-[#1c1917]">
-                  {apprenticeName}的闭卷作答
+                  {t.examAnswerHeading(apprenticeName)}
                 </h3>
                 <div className="flex items-center gap-2 font-mono text-[11px] text-[#6e6760]">
                   <span>
@@ -275,7 +297,7 @@ export function ExamPanel({
                   {latestRecordForQuestion.retriesUsed > 0 && (
                     <>
                       <span>·</span>
-                      <span>拦截重试 {latestRecordForQuestion.retriesUsed} 次</span>
+                      <span>{t.examRetries(latestRecordForQuestion.retriesUsed)}</span>
                     </>
                   )}
                 </div>
@@ -291,26 +313,38 @@ export function ExamPanel({
                     <li key={i}>
                       <span>{step.step}</span>
                       <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">
-                        {step.usedRuleIds.map((rid) => (
-                          <button
-                            key={rid}
-                            type="button"
-                            onClick={() => onHighlightNode(rid)}
-                            className="rounded-md border border-[#e7e0d9] bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#1c1917] transition-all duration-200 hover:border-[#1c1917] hover:bg-[#1c1917] hover:text-white active:scale-95 cursor-pointer"
-                          >
-                            {rid}
-                          </button>
-                        ))}
-                        {step.usedConceptIds.map((cid) => (
-                          <button
-                            key={cid}
-                            type="button"
-                            onClick={() => onHighlightNode(cid)}
-                            className="rounded-md border border-[#e7e0d9] bg-[#f5f0eb] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#57534e] transition-all duration-200 hover:border-[#1c1917] hover:text-[#1c1917] active:scale-95 cursor-pointer"
-                          >
-                            {cid}
-                          </button>
-                        ))}
+                        {step.usedRuleIds.map((rid) => {
+                          const rule = ruleById.get(rid);
+                          return (
+                            <button
+                              key={rid}
+                              type="button"
+                              title={rule ? t.examLocateRuleTitle(rule.statement) : t.examRuleFallback}
+                              onClick={() => onHighlightNode(rid)}
+                              className="max-w-[220px] truncate rounded-md border border-[#e7e0d9] bg-white px-2 py-0.5 text-[11px] font-medium text-[#1c1917] transition-all duration-200 hover:border-[#1c1917] hover:bg-[#1c1917] hover:text-white active:scale-95 cursor-pointer"
+                            >
+                              {formatRuleTag(rid)}
+                            </button>
+                          );
+                        })}
+                        {step.usedConceptIds.map((cid) => {
+                          const concept = conceptById.get(cid);
+                          return (
+                            <button
+                              key={cid}
+                              type="button"
+                              title={
+                                concept
+                                  ? t.examLocateConceptTitle(concept.label)
+                                  : t.examConceptFallback
+                              }
+                              onClick={() => onHighlightNode(cid)}
+                              className="max-w-[160px] truncate rounded-md border border-[#e7e0d9] bg-[#f5f0eb] px-2 py-0.5 text-[11px] font-medium text-[#57534e] transition-all duration-200 hover:border-[#1c1917] hover:text-[#1c1917] active:scale-95 cursor-pointer"
+                            >
+                              {formatConceptTag(cid)}
+                            </button>
+                          );
+                        })}
                       </span>
                     </li>
                   ))}
@@ -318,9 +352,9 @@ export function ExamPanel({
               ) : (
                 !latestRecordForQuestion.answer.canAnswer && (
                   <p className="text-xs leading-relaxed text-[#6e6760]">
-                    <strong>诚实拒答（零泄露）：</strong>
+                    <strong>{t.examHonestAbstentionTitle}</strong>
                     {latestRecordForQuestion.answer.missingKnowledge ||
-                      '大脑中缺少本题所需的规则或概念，未调用外部常识。'}
+                      t.examHonestAbstentionFallback}
                   </p>
                 )
               )}
@@ -341,7 +375,9 @@ export function ExamPanel({
                         : 'bg-rose-600'
                     }`}
                   />
-                  <h3 className="text-base font-bold text-[#1c1917]">考官诊断与错因溯源</h3>
+                  <h3 className="text-base font-bold text-[#1c1917]">
+                    {t.examDiagnosisHeading}
+                  </h3>
                 </div>
                 <span className="font-mono text-sm font-bold text-[#1c1917]">
                   {latestRecordForQuestion.diagnosis.score} / 100
@@ -350,22 +386,22 @@ export function ExamPanel({
 
               <ul className="list-disc space-y-2 pl-4 text-[14.5px] leading-relaxed text-[#292524] marker:text-[#a8a29e]">
                 <li>
-                  <strong>判卷结论：</strong>
+                  <strong>{t.examVerdictLabel}</strong>
                   {latestRecordForQuestion.diagnosis.verdict}
                 </li>
                 {latestRecordForQuestion.diagnosis.misconceptionSummary && (
                   <li>
-                    <strong>认知漏洞：</strong>
+                    <strong>{t.examMisconceptionLabel}</strong>
                     {latestRecordForQuestion.diagnosis.misconceptionSummary}
                   </li>
                 )}
                 <li>
-                  <strong>补课建议：</strong>
+                  <strong>{t.examHintLabel}</strong>
                   {latestRecordForQuestion.diagnosis.suggestedTeachingHint}
                 </li>
                 {latestRecordForQuestion.diagnosis.documentReference && (
                   <li>
-                    <strong>原稿对照：</strong>
+                    <strong>{t.examDocRefLabel}</strong>
                     {latestRecordForQuestion.diagnosis.documentReference}
                   </li>
                 )}
@@ -386,7 +422,7 @@ export function ExamPanel({
                             <span className="flex h-4 w-4 items-center justify-center rounded-full bg-rose-600 font-mono text-[9px] font-bold text-white">
                               !
                             </span>
-                            溯源原话 · {m.id}
+                            {t.examSourceQuoteTag}
                           </span>
                           <ArrowUpRight className="h-3.5 w-3.5 text-[#9b938b] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#1c1917]" />
                         </div>
@@ -403,7 +439,9 @@ export function ExamPanel({
                   >
                     <ArrowLeft className="h-4 w-4 text-[#44403c] transition-transform duration-200 group-hover:-translate-x-0.5" />
                     <span className="mt-2 text-xs font-semibold text-[#1c1917]">
-                      {latestRecordForQuestion.diagnosis.isCorrect ? '返回课堂继续教' : '回去补课纠偏'}
+                      {latestRecordForQuestion.diagnosis.isCorrect
+                        ? t.examBackContinue
+                        : t.examBackFix}
                     </span>
                   </button>
                 </div>

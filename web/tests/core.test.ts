@@ -12,6 +12,7 @@ import {
   buildApprenticeTeachMessages,
   buildStudyMaterialDigest,
   chunkDocumentSections,
+  computeDocumentCoverage,
   createEmptyBrain,
   extractJsonObject,
   parseDocxArrayBuffer,
@@ -658,5 +659,141 @@ describe('ApprenticeEngine two-layer defense & retry flow', () => {
     expect(partialRes.diagnosis.isCorrect).toBe(false);
     expect(partialRes.brain.concepts[0].status).toBe('vague');
     expect(partialRes.brain.masteryScore).toBeGreaterThanOrEqual(45);
+  });
+
+  it('extracts document outline and computes real-time coverage diff (uncovered -> partial -> flawed -> covered)', async () => {
+    const engine = new ApprenticeEngine(new DemoSimulatorClient());
+    const doc: ReferenceDocument = {
+      id: 'doc_cov_1',
+      sessionId: 'sess_cov',
+      fileName: '力学课件.pdf',
+      fileType: 'pdf',
+      pageCount: 10,
+      totalChars: 120,
+      chunks: chunkDocumentSections('doc_cov_1', [
+        { location: '一、牛顿第一定律', text: '合外力为零且无摩擦时物体保持匀速直线运动状态。' },
+        { location: '二、摩擦力作用', text: '滑动摩擦力会阻碍相对运动，是日常冰壶停下来的原因。' },
+        { location: '三、惯性参考系', text: '牛顿运动定律只在惯性参考系下严格成立。' },
+      ]),
+      createdAt: Date.now(),
+    };
+
+    const outline = await engine.extractDocumentOutline('高中物理', doc);
+    expect(outline.length).toBe(3);
+    const docWithOutline: ReferenceDocument = { ...doc, outline };
+
+    // 1. Blank brain -> 0% covered, all 3 uncovered
+    let brain = createEmptyBrain('高中物理', '小悟', 'cov_brain');
+    const cov0 = computeDocumentCoverage([docWithOutline], brain);
+    expect(cov0.total).toBe(3);
+    expect(cov0.uncovered).toBe(3);
+    expect(cov0.coveragePercent).toBe(0);
+
+    // 2. Teach solid concept 1 + flawed concept 2 + leave concept 3 untaught
+    const m1 = appendMessage(brain, 'student', '讲了牛顿第一定律和摩擦力', 1000);
+    brain = applyExtractionPatch(
+      m1.brain,
+      {
+        upsertConcepts: [
+          {
+            label: '牛顿第一定律',
+            understanding: '合外力为零且无摩擦时保持匀速直线运动',
+            confidence: 0.92,
+            status: 'solid',
+          },
+          {
+            label: '摩擦力作用',
+            understanding: '物体不受力就会自己停下来',
+            confidence: 0.3,
+            status: 'flawed',
+          },
+        ],
+        upsertRules: [],
+        removeRuleIds: [],
+        upsertGaps: [],
+        resolveGapIds: [],
+        extractionNotes: '',
+      },
+      m1.message.id,
+      1001
+    );
+
+    const cov1 = computeDocumentCoverage([docWithOutline], brain);
+    expect(cov1.covered).toBe(1);
+    expect(cov1.flawed).toBe(1);
+    expect(cov1.uncovered).toBe(1);
+    expect(cov1.coveragePercent).toBeGreaterThan(30);
+    expect(cov1.coveragePercent).toBeLessThan(60);
+    expect(cov1.items.find((i) => i.status === 'covered')?.matchedNodeId).toBe('c1');
+  });
+
+  it('rejects LLM-invented English slug IDs and preserves original Chinese concept labels', () => {
+    const empty = createEmptyBrain('高等数学 · 微分方程', '小悟', 'slug_guard');
+    const step1 = appendMessage(empty, 'student', '一阶线性微分方程里未知函数和它的导数都是一次的。', 1000);
+    const brain1 = applyExtractionPatch(
+      step1.brain,
+      {
+        upsertConcepts: [
+          {
+            id: 'c_question_order_linearity',
+            label: '微分方程的阶与线性性',
+            understanding: '最高导数阶数决定阶，未知函数及其导数均为一次则为线性',
+            confidence: 0.85,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [
+          {
+            id: 'r_question_order_linearity',
+            statement: '未知函数与各阶导数均为一次且无乘积项时为线性微分方程',
+            condition: '常微分方程分类',
+            relatedConceptLabels: ['微分方程的阶与线性性'],
+          },
+        ],
+        removeRuleIds: [],
+        upsertGaps: [
+          {
+            id: 'g_question_order_linearity',
+            question: '系数含自变量 x 的高次项会影响线性性吗？',
+            relatedConceptLabels: ['微分方程的阶与线性性'],
+          },
+        ],
+        resolveGapIds: [],
+        extractionNotes: '',
+      },
+      step1.message.id,
+      1001
+    );
+
+    expect(brain1.concepts[0].id).toBe('c1');
+    expect(brain1.rules[0].id).toBe('r1');
+    expect(brain1.gaps[0].id).toBe('g1');
+
+    // Updating c1 with an English slug label must preserve original Chinese label
+    const step2 = appendMessage(brain1, 'student', '系数里含 x 的平方不影响线性性。', 2000);
+    const brain2 = applyExtractionPatch(
+      step2.brain,
+      {
+        upsertConcepts: [
+          {
+            id: 'c1',
+            label: 'c_question_order_linearity',
+            understanding: '仅看未知函数 y 及各阶导数是否为一次，与自变量 x 的次数无关',
+            confidence: 0.92,
+            status: 'solid',
+          },
+        ],
+        upsertRules: [],
+        removeRuleIds: [],
+        upsertGaps: [],
+        resolveGapIds: ['g1'],
+        extractionNotes: '',
+      },
+      step2.message.id,
+      2001
+    );
+
+    expect(brain2.concepts[0].id).toBe('c1');
+    expect(brain2.concepts[0].label).toBe('微分方程的阶与线性性');
   });
 });

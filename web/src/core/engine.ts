@@ -10,6 +10,7 @@ import {
   ApprenticeChatReplySchema,
   ApprenticeExamAnswerSchema,
   BrainExtractionPatchSchema,
+  DocumentOutlineSchema,
   ExamDiagnosisSchema,
   GeneratedQuestionListSchema,
   type ApprenticeBrain,
@@ -26,12 +27,18 @@ import {
   verifyExamGroundedness,
   type GroundednessReport,
 } from './brain/verifier.js';
-import type { ReferenceExcerpt } from './documents/chunker.js';
+import {
+  buildStudyMaterialDigest,
+  type DocumentKeyPoint,
+  type ReferenceDocument,
+  type ReferenceExcerpt,
+} from './documents/chunker.js';
 import type { LLMClient } from './llm/client.js';
 import {
   buildApprenticeExamMessages,
   buildApprenticeTeachMessages,
   buildBrainQuestionGeneratorMessages,
+  buildDocumentOutlineMessages,
   buildExaminerDiagnosisMessages,
   buildExtractorMessages,
   buildFoundationGeneratorMessages,
@@ -268,6 +275,28 @@ export class ApprenticeEngine {
     return result.questions.map((q, idx) => ({
       ...q,
       id: `live_q${idx + 1}_${Date.now()}`,
+    }));
+  }
+
+  /**
+   * Extracts a concise 5~10 item knowledge-point outline from an uploaded document
+   * once at import time so real-time coverage diff needs zero extra LLM calls.
+   */
+  async extractDocumentOutline(
+    subject: string,
+    doc: Pick<ReferenceDocument, 'fileName' | 'chunks'>
+  ): Promise<DocumentKeyPoint[]> {
+    const digest = buildStudyMaterialDigest([doc], '', 6500);
+    if (!digest.trim()) return [];
+    const messages = buildDocumentOutlineMessages(subject, doc.fileName, digest);
+    const result = await this.llm.completeJson(messages, DocumentOutlineSchema, {
+      temperature: 0.2,
+    });
+    return result.keyPoints.slice(0, 12).map((kp, idx) => ({
+      id: kp.id || `kp${idx + 1}`,
+      title: kp.title.trim(),
+      summary: kp.summary.trim(),
+      location: kp.location.trim() || '文档正文',
     }));
   }
 

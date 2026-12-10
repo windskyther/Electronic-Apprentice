@@ -182,30 +182,47 @@ export interface OllamaDetectResult {
 /**
  * Probes local Ollama (`http://localhost:11434/v1/models`) using the platform HTTP adapter.
  */
-export async function detectLocalOllama(): Promise<OllamaDetectResult> {
+export async function detectLocalOllama(lang: 'zh' | 'en' = 'zh'): Promise<OllamaDetectResult> {
+  const isEn = lang === 'en';
   try {
     const fetchFn = getPlatformFetch();
     const res = await fetchFn('http://localhost:11434/v1/models', { method: 'GET' });
     if (!res.ok) {
-      return { ok: false, models: [], message: `Ollama 未就绪 (${res.status})` };
+      return {
+        ok: false,
+        models: [],
+        message: isEn ? `Ollama not ready (${res.status})` : `Ollama 未就绪 (${res.status})`,
+      };
     }
     const data = (await res.json()) as { data?: Array<{ id?: string }> };
     const models = (data.data ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
     if (models.length === 0) {
-      return { ok: false, models: [], message: '已连上 Ollama，但未拉取模型（请先执行 ollama pull）' };
+      return {
+        ok: false,
+        models: [],
+        message: isEn
+          ? 'Connected to Ollama, but no models pulled yet (run `ollama pull`).'
+          : '已连上 Ollama，但未拉取模型（请先执行 ollama pull）',
+      };
     }
     return {
       ok: true,
       models,
-      message: `检测到 ${models.length} 个本地模型，已选中 ${models[0]}`,
+      message: isEn
+        ? `Detected ${models.length} local model(s); selected ${models[0]}.`
+        : `检测到 ${models.length} 个本地模型，已选中 ${models[0]}`,
     };
   } catch {
     return {
       ok: false,
       models: [],
-      message: isTauriRuntime()
-        ? '未检测到本地 Ollama（请确认 Ollama 已启动）'
-        : '未检测到本地 Ollama（请启动并配置 OLLAMA_ORIGINS=*，或使用 Windows 桌面端）',
+      message: isEn
+        ? isTauriRuntime()
+          ? 'Local Ollama not detected (make sure Ollama is running).'
+          : 'Local Ollama not detected (start Ollama with OLLAMA_ORIGINS=* or use the Desktop app).'
+        : isTauriRuntime()
+          ? '未检测到本地 Ollama（请确认 Ollama 已启动）'
+          : '未检测到本地 Ollama（请启动并配置 OLLAMA_ORIGINS=*，或使用 Windows 桌面端）',
     };
   }
 }

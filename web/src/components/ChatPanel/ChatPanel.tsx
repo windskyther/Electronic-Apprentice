@@ -22,6 +22,7 @@ import {
   ACCEPTED_DOCUMENT_EXTENSIONS,
   parseUploadedFile,
 } from '../../core/documents/parser.js';
+import { useI18n } from '../../i18n/index.js';
 import type { QuickPromptChip } from '../../presets/index.js';
 import {
   ApprenticeMark,
@@ -83,6 +84,7 @@ export function ChatPanel({
   const [isParsingDoc, setIsParsingDoc] = useState(false);
   const [docError, setDocError] = useState<string | null>(null);
   const [isDraggingDoc, setIsDraggingDoc] = useState(false);
+  const { t } = useI18n();
 
   // Instant jump to the latest message BEFORE paint on mount or session switch (no top-to-bottom drag)
   useLayoutEffect(() => {
@@ -126,7 +128,7 @@ export function ChatPanel({
   };
 
   const handleQuickAnswer = (question: string) => {
-    const prefix = `关于「${question}」：`;
+    const prefix = t.chatQuickAnswerPrefix(question);
     onDraftChange(prefix);
     requestAnimationFrame(() => {
       const el = textareaRef.current;
@@ -198,8 +200,8 @@ export function ChatPanel({
         }}
         placeholder={
           isFreeTalk
-            ? `随口跟${apprenticeName}聊聊刚弄懂的概念…`
-            : `用自己的话教教${apprenticeName}…`
+            ? t.chatPlaceholderFreeTalk(apprenticeName)
+            : t.chatPlaceholderStructured(apprenticeName)
         }
         rows={centered ? 2 : 1}
         disabled={isTeaching}
@@ -211,7 +213,7 @@ export function ChatPanel({
           <button
             type="button"
             onClick={onOpenNewModal}
-            title="新建课题或切换学科副本"
+            title={t.chatNewTopicTitle}
             className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e7e0d9] bg-white text-[#44403c] transition-all duration-200 hover:bg-[#f5f0eb] hover:text-[#1c1917] active:scale-95 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
@@ -223,7 +225,7 @@ export function ChatPanel({
                 type="button"
                 disabled={isParsingDoc}
                 onClick={() => docFileInputRef.current?.click()}
-                title="上传 PDF / Word 参考底稿（仅考官可见）"
+                title={t.chatAttachDocTitle}
                 className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e7e0d9] bg-white text-[#44403c] transition-all duration-200 hover:bg-[#f5f0eb] hover:text-[#1c1917] active:scale-95 disabled:opacity-50 cursor-pointer"
               >
                 {isParsingDoc ? (
@@ -256,7 +258,7 @@ export function ChatPanel({
             }`}
           >
             <ClipboardCheck className="h-3.5 w-3.5" />
-            闭卷检验
+            {t.chatBlindExam}
           </button>
 
           {!brainPanelOpen && (
@@ -266,7 +268,7 @@ export function ChatPanel({
               className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-3 text-xs font-medium text-[#3f3a36] transition-all duration-200 hover:border-[#1c1917] hover:text-[#1c1917] active:scale-[0.97] cursor-pointer"
             >
               <Network className="h-3.5 w-3.5" />
-              脑图谱
+              {t.chatBrainGraph}
             </button>
           )}
         </div>
@@ -274,7 +276,7 @@ export function ChatPanel({
         <button
           type="submit"
           disabled={!draftText.trim() || isTeaching}
-          title="发送讲解（Enter）"
+          title={t.chatSendTitle}
           className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all duration-200 hover:bg-[#332e2b] active:scale-90 disabled:cursor-not-allowed disabled:bg-[#e7e0d9] disabled:text-[#a8a29e] cursor-pointer"
         >
           {isTeaching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
@@ -308,7 +310,7 @@ export function ChatPanel({
           <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#1c1917] bg-[#faf6f2]/90 backdrop-blur-xs">
             <span className="inline-flex items-center gap-2 rounded-full bg-[#1c1917] px-4 py-2 text-xs font-medium text-white">
               <FileText className="h-3.5 w-3.5" />
-              松开设为考官参考底稿（{apprenticeName}不可见）
+              {t.chatDropOverlay(apprenticeName)}
             </span>
           </div>
         )}
@@ -319,8 +321,8 @@ export function ChatPanel({
             </div>
             <h2 className="mb-7 text-center text-2xl font-semibold tracking-tight text-[#1c1917]">
               {isFreeTalk
-                ? `想跟「${apprenticeName}」聊点什么？`
-                : `老师，今天想教「${apprenticeName}」什么？`}
+                ? t.chatEmptyFreeTalk(apprenticeName)
+                : t.chatEmptyStructured(apprenticeName)}
             </h2>
           </div>
 
@@ -353,7 +355,7 @@ export function ChatPanel({
                   onClick={onGoToExam}
                   className="rounded-xl border border-[#e7e0d9] bg-white/95 px-3.5 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:-translate-y-[1px] hover:border-[#cfc6bd] hover:bg-white active:scale-[0.98] cursor-pointer"
                 >
-                  直接去考场
+                  {t.chatGoExamDirect}
                 </button>
               )}
             </div>
@@ -387,7 +389,7 @@ export function ChatPanel({
         <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#1c1917] bg-[#faf6f2]/90 backdrop-blur-xs">
           <span className="inline-flex items-center gap-2 rounded-full bg-[#1c1917] px-4 py-2 text-xs font-medium text-white">
             <FileText className="h-3.5 w-3.5" />
-            松开设为考官参考底稿（{apprenticeName}不可见）
+            {t.chatDropOverlay(apprenticeName)}
           </span>
         </div>
       )}
@@ -396,15 +398,13 @@ export function ChatPanel({
           <div className="mx-auto flex max-w-[720px] items-center justify-between gap-2 text-xs text-[#1c1917]">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-rose-600 animate-pulse" />
-              <span>
-                已定位考场错因原话，可直接在下方补充纠正。
-              </span>
+              <span>{t.chatTracebackBanner}</span>
             </div>
             <button
               type="button"
               onClick={onClearHighlight}
               className="rounded-md p-1 text-[#78716c] transition-colors hover:bg-[#f3eeea] hover:text-[#1c1917] cursor-pointer"
-              title="关闭提示"
+              title={t.chatCloseTip}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -440,17 +440,17 @@ export function ChatPanel({
                     {isHighlighted && (
                       <div className="animate-ea-fade-in mt-2.5 flex items-center justify-between gap-3 border-t border-[#f0e6e4] pt-2 text-xs">
                         <span className="font-medium text-rose-700">
-                          考场错因溯源指向此条讲解
+                          {t.chatTracebackBubbleTag}
                         </span>
                         <button
                           type="button"
                           onClick={() => {
-                            onDraftChange('纠正一下我刚才讲的内容：');
+                            onDraftChange(t.chatTracebackFixPrefix);
                             textareaRef.current?.focus();
                           }}
                           className="rounded-lg bg-[#1c1917] px-2.5 py-1 text-[11px] font-medium text-white transition-all hover:bg-[#332e2b] active:scale-95 cursor-pointer"
                         >
-                          针对此句纠偏
+                          {t.chatTracebackFixBtn}
                         </button>
                       </div>
                     )}
@@ -495,7 +495,7 @@ export function ChatPanel({
                           className="group inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#e7e0d9] bg-white px-3 py-1.5 text-left text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:-translate-y-[1px] hover:border-[#1c1917] hover:text-[#1c1917] active:scale-[0.98] disabled:opacity-50 cursor-pointer"
                         >
                           <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[#9b938b] transition-colors group-hover:text-[#1c1917]" />
-                          <span className="truncate">解答：{gap.question}</span>
+                          <span className="truncate">{t.chatQuickAnswerBtn(gap.question)}</span>
                         </button>
                       ))}
                     </div>
@@ -514,8 +514,8 @@ export function ChatPanel({
               </div>
               <span>
                 {isFreeTalk
-                  ? `${apprenticeName}正在思考…`
-                  : `大脑记录官正在转录规则，${apprenticeName}正在记笔记…`}
+                  ? t.chatThinkingFreeTalk(apprenticeName)
+                  : t.chatThinkingStructured(apprenticeName)}
               </span>
             </div>
           )}

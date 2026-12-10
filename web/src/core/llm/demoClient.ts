@@ -69,6 +69,9 @@ export class DemoSimulatorClient implements LLMClient {
     if (sys.includes('封闭世界逻辑执行器')) {
       return schema.parse(this.simulateExamAnswer(user));
     }
+    if (sys.includes('文档考点提炼官')) {
+      return schema.parse(this.simulateDocumentOutline(user));
+    }
     if (sys.includes('出题考官')) {
       return schema.parse(this.simulateQuestionGen(user));
     }
@@ -626,6 +629,34 @@ export class DemoSimulatorClient implements LLMClient {
         '点击溯源原话卡片回到课堂，补充适用边界或纠正核心因果后再重考。',
       documentReference,
     };
+  }
+
+  private simulateDocumentOutline(userContent: string) {
+    const blockRegex = /\[来源：[^·\]]+·\s*([^\]]+)\]\n([^\[]+)/g;
+    const keyPoints: Array<{ id: string; title: string; summary: string; location: string }> = [];
+    let match: RegExpExecArray | null;
+    while ((match = blockRegex.exec(userContent)) !== null && keyPoints.length < 6) {
+      const location = match[1].trim();
+      const body = match[2].trim().replace(/\s+/g, ' ');
+      const firstSentence = body.split(/[。！？\n]/).find((s) => s.trim().length >= 4)?.trim() || body.slice(0, 42);
+      const isGenericLoc = /^(第\s*\d+\s*页|正文|文档正文|笔记正文)/.test(location);
+      const title = isGenericLoc ? firstSentence.slice(0, 14) : location.slice(0, 18);
+      keyPoints.push({
+        id: `kp${keyPoints.length + 1}`,
+        title,
+        summary: firstSentence.slice(0, 48),
+        location,
+      });
+    }
+    if (keyPoints.length === 0) {
+      keyPoints.push({
+        id: 'kp1',
+        title: '核心原理与边界',
+        summary: '掌握核心概念定义及适用前提条件',
+        location: '文档正文',
+      });
+    }
+    return { keyPoints };
   }
 
   private simulateQuestionGen(userContent: string) {

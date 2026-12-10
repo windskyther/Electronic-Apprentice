@@ -1,0 +1,597 @@
+import type { StudentLevel } from '@core/index.js';
+import type { AppLanguage } from '../store/db.js';
+import { useAppStore } from '../store/useAppStore.js';
+
+export interface Translations {
+  appTitle: string;
+  // Left Rail & Sidebar
+  railTopics: string;
+  railNewTopic: string;
+  railChat: string;
+  railExam: string;
+  railBrain: string;
+  railReset: string;
+  railExport: string;
+  railImport: string;
+  railPin: string;
+  railUnpin: string;
+  railMiniOpen: string;
+  railMiniClose: string;
+  railSettings: (modeDesc: string) => string;
+  demoModeShort: string;
+  configuredModelFallback: string;
+  sidebarTitle: string;
+  sidebarNewFreeTalk: string;
+  sidebarNewTopic: string;
+  sidebarEmpty: string;
+  freeTalkBadge: string;
+  sidebarStats: (concepts: number, mastery: number) => string;
+  deleteTopic: string;
+  // Landing & Header
+  landingHeading: string;
+  landingPlaceholder: string;
+  landingModeBadge: string;
+  landingSendTitle: string;
+  landingNewStructured: string;
+  landingImport: string;
+  examinerRefBadge: string;
+  pageUnit: string;
+  removeRefDoc: string;
+  resizeDividerTitle: string;
+  docMountedToast: (warnSuffix: string) => string;
+  docWarnNote: (warnings: string) => string;
+  exportedToast: string;
+  importedToast: (title: string) => string;
+  importFailedToast: (msg: string) => string;
+  miniToggleFailedToast: (msg: string) => string;
+  // ChatPanel
+  chatEmptyFreeTalk: (name: string) => string;
+  chatEmptyStructured: (name: string) => string;
+  chatPlaceholderFreeTalk: (name: string) => string;
+  chatPlaceholderStructured: (name: string) => string;
+  chatNewTopicTitle: string;
+  chatAttachDocTitle: string;
+  chatBlindExam: string;
+  chatBrainGraph: string;
+  chatSendTitle: string;
+  chatGoExamDirect: string;
+  chatDropOverlay: (name: string) => string;
+  chatTracebackBanner: string;
+  chatCloseTip: string;
+  chatTracebackBubbleTag: string;
+  chatTracebackFixBtn: string;
+  chatTracebackFixPrefix: string;
+  chatQuickAnswerBtn: (q: string) => string;
+  chatQuickAnswerPrefix: (q: string) => string;
+  chatThinkingFreeTalk: (name: string) => string;
+  chatThinkingStructured: (name: string) => string;
+  // ExamPanel
+  examQuestionTab: (idx: number) => string;
+  examGenerateBtn: string;
+  examGeneratingBtn: string;
+  examCustomBtn: string;
+  examCustomPromptPlaceholder: string;
+  examCustomAnswerPlaceholder: string;
+  examCancel: string;
+  examAddToBank: string;
+  examEmptyHasBrain: string;
+  examEmptyNoBrain: string;
+  examGeneratingLong: string;
+  examBackToChat: string;
+  examTargetMisconception: (text: string) => string;
+  examRunBtn: (name: string) => string;
+  examRunningBtn: string;
+  examAnswerHeading: (name: string) => string;
+  examRetries: (count: number) => string;
+  examHonestAbstentionTitle: string;
+  examHonestAbstentionFallback: string;
+  examDiagnosisHeading: string;
+  examVerdictLabel: string;
+  examMisconceptionLabel: string;
+  examHintLabel: string;
+  examDocRefLabel: string;
+  examSourceQuoteTag: string;
+  examBackContinue: string;
+  examBackFix: string;
+  examRuleFallback: string;
+  examConceptFallback: string;
+  examLocateRuleTitle: (stmt: string) => string;
+  examLocateConceptTitle: (label: string) => string;
+  // BrainGraph & Avatar
+  avatarBrainTitle: (name: string) => string;
+  avatarStageTitle: string;
+  avatarCloseTitle: string;
+  stageTitles: Record<'blank' | 'sprout' | 'glitched' | 'structured' | 'mastered', { title: string; hint: string }>;
+  levelShort: Record<StudentLevel, string>;
+  levelOptions: Record<StudentLevel, { label: string; tag: string }>;
+  graphTabFull: string;
+  graphTabShort: string;
+  gapsTabFull: string;
+  gapsTabShort: string;
+  coverageTabShort: string;
+  tidyLayout: string;
+  tidyLayoutTitle: string;
+  brainEmpty: string;
+  gapsEmpty: string;
+  gapLabel: (idx: number) => string;
+  gapResolved: string;
+  gapAnswerAction: string;
+  nodeStatus: Record<'solid' | 'vague' | 'flawed', string>;
+  nodeConfidence: (pct: number) => string;
+  nodeFoundation: string;
+  nodeFoundationShort: string;
+  nodeBlamedTag: string;
+  ruleLabelNumbered: (n: string) => string;
+  ruleLabelPlain: string;
+  ruleBlamedBadge: string;
+  ruleBoundary: (cond: string) => string;
+  ruleBoundaryTitle: (cond: string) => string;
+  traceMsgTitle: (mid: string) => string;
+  legendVague: string;
+  legendFlawed: string;
+  legendSolid: string;
+  coverageTitle: string;
+  coverageStatus: Record<'covered' | 'partial' | 'flawed' | 'uncovered', string>;
+  coverageExtracting: string;
+  coverageMissingPrompt: string;
+  coverageExtractBtn: string;
+  coverageViewNode: string;
+  coverageTeachAction: string;
+  coverageFixAction: string;
+  teachKeyPointPrefix: (title: string) => string;
+  // SettingsModal
+  settingsTitle: string;
+  settingsLanguageLabel: string;
+  settingsModeLive: string;
+  settingsModeDemo: string;
+  settingsPresetsLabel: string;
+  settingsModelName: string;
+  settingsLocalOnly: string;
+  settingsDetectOllama: string;
+  settingsTestConn: string;
+  settingsCancel: string;
+  settingsSave: string;
+  // NewSessionModal
+  newModalTitle: string;
+  newTabFreeTalk: string;
+  newTabCustom: string;
+  newTabPresets: string;
+  newStudentLevelLabel: string;
+  newStudentNameLabel: string;
+  newStartFreeTalk: string;
+  newSubjectLabel: string;
+  newSubjectPlaceholder: string;
+  newNotesLabel: string;
+  newUploadBtn: string;
+  newParsingBtn: string;
+  newNotesPlaceholder: string;
+  newCreateBtn: string;
+  newCreatingBtn: string;
+  newPresetQuestions: (count: number) => string;
+  chunkUnit: string;
+  // ResetBrainModal
+  resetTitle: string;
+  resetSelectHint: string;
+  resetSelectAll: string;
+  resetUnselectAll: string;
+  resetCurrentBadge: string;
+  resetItemStats: (concepts: number, rules: number, messages: number) => string;
+  resetConfirm: string;
+  resetConfirmCount: (count: number) => string;
+  // MiniCompanion
+  miniFreeTalkTitle: string;
+  miniCloseTitle: string;
+  miniEmptyActive: (name: string) => string;
+  miniEmptyDefault: string;
+  miniInputPlaceholder: string;
+  miniSendTitle: string;
+}
+
+const zh: Translations = {
+  appTitle: 'Electronic Apprentice · 电子学生',
+  railTopics: '学习课题列表',
+  railNewTopic: '新建课题',
+  railChat: '听课对话',
+  railExam: '闭卷考场与错因溯源',
+  railBrain: '展开/隐藏显式脑图谱',
+  railReset: '清空学生大脑',
+  railExport: '导出学生档案 (.json)',
+  railImport: '导入学生档案 (.json)',
+  railPin: '窗口置顶',
+  railUnpin: '取消置顶',
+  railMiniOpen: '打开半透明伴学小窗',
+  railMiniClose: '关闭半透明伴学小窗',
+  railSettings: (modeDesc) => `设置（当前：${modeDesc}）`,
+  demoModeShort: '演示模式',
+  configuredModelFallback: '已配置模型',
+  sidebarTitle: '学习课题',
+  sidebarNewFreeTalk: '+ 漫谈',
+  sidebarNewTopic: '+ 课题',
+  sidebarEmpty: '暂无课题',
+  freeTalkBadge: '漫谈',
+  sidebarStats: (c, m) => `概念 ${c} · 掌握 ${m}%`,
+  deleteTopic: '删除课题',
+  landingHeading: '想聊点什么？',
+  landingPlaceholder: '随口讲讲刚弄懂的概念，直接开聊…',
+  landingModeBadge: '自由漫谈',
+  landingSendTitle: '开始漫谈（Enter）',
+  landingNewStructured: '新建精讲课题',
+  landingImport: '导入档案',
+  examinerRefBadge: '考官底稿',
+  pageUnit: '页',
+  removeRefDoc: '移除参考底稿',
+  resizeDividerTitle: '拖动调整宽度（双击恢复默认）',
+  docMountedToast: (warn) => `已挂载考官参考底稿，正在提炼考点清单${warn}`,
+  docWarnNote: (w) => `（注：${w}）`,
+  exportedToast: '已导出当前学生档案（.json）',
+  importedToast: (title) => `已导入学生档案：${title}`,
+  importFailedToast: (msg) => `导入失败：${msg}`,
+  miniToggleFailedToast: (msg) => `伴学小窗切换失败：${msg}`,
+  chatEmptyFreeTalk: (name) => `想跟「${name}」聊点什么？`,
+  chatEmptyStructured: (name) => `老师，今天想教「${name}」什么？`,
+  chatPlaceholderFreeTalk: (name) => `随口跟${name}聊聊刚弄懂的概念…`,
+  chatPlaceholderStructured: (name) => `用自己的话教教${name}…`,
+  chatNewTopicTitle: '新建课题或切换学科副本',
+  chatAttachDocTitle: '上传 PDF / Word 参考底稿（仅考官可见）',
+  chatBlindExam: '闭卷检验',
+  chatBrainGraph: '脑图谱',
+  chatSendTitle: '发送讲解（Enter）',
+  chatGoExamDirect: '直接去考场',
+  chatDropOverlay: (name) => `松开设为考官参考底稿（${name}不可见）`,
+  chatTracebackBanner: '已定位考场错因原话，可直接在下方补充纠正。',
+  chatCloseTip: '关闭提示',
+  chatTracebackBubbleTag: '考场错因溯源指向此条讲解',
+  chatTracebackFixBtn: '针对此句纠偏',
+  chatTracebackFixPrefix: '纠正一下我刚才讲的内容：',
+  chatQuickAnswerBtn: (q) => `解答：${q}`,
+  chatQuickAnswerPrefix: (q) => `关于「${q}」：`,
+  chatThinkingFreeTalk: (name) => `${name}正在思考…`,
+  chatThinkingStructured: (name) => `大脑记录官正在转录规则，${name}正在记笔记…`,
+  examQuestionTab: (idx) => `考题 ${idx}`,
+  examGenerateBtn: '现出一题',
+  examGeneratingBtn: '出题中…',
+  examCustomBtn: '自定义出题',
+  examCustomPromptPlaceholder: '输入考题题干…',
+  examCustomAnswerPlaceholder: '输入标准参考答案',
+  examCancel: '取消',
+  examAddToBank: '加入题库',
+  examEmptyHasBrain: '按当前聊过的内容现出一道陷阱题',
+  examEmptyNoBrain: '先回去聊几句再出题',
+  examGeneratingLong: '生成考题中…',
+  examBackToChat: '回去开聊',
+  examTargetMisconception: (text) => `考点边界检测：${text}`,
+  examRunBtn: (name) => `派${name}闭卷作答`,
+  examRunningBtn: '闭卷推理与判卷中…',
+  examAnswerHeading: (name) => `${name}的闭卷作答`,
+  examRetries: (count) => `拦截重试 ${count} 次`,
+  examHonestAbstentionTitle: '诚实拒答（零泄露）：',
+  examHonestAbstentionFallback: '大脑中缺少本题所需的规则或概念，未调用外部常识。',
+  examDiagnosisHeading: '考官诊断与错因溯源',
+  examVerdictLabel: '判卷结论：',
+  examMisconceptionLabel: '认知漏洞：',
+  examHintLabel: '补课建议：',
+  examDocRefLabel: '原稿对照：',
+  examSourceQuoteTag: '溯源原话',
+  examBackContinue: '返回课堂继续教',
+  examBackFix: '回去补课纠偏',
+  examRuleFallback: '已学规则',
+  examConceptFallback: '已学概念',
+  examLocateRuleTitle: (stmt) => `定位规则：${stmt}`,
+  examLocateConceptTitle: (label) => `定位概念：${label}`,
+  avatarBrainTitle: (name) => `${name}的显式大脑`,
+  avatarStageTitle: '头型阶段',
+  avatarCloseTitle: '关闭显式大脑',
+  stageTitles: {
+    blank: { title: '白纸雏形', hint: '大脑为空，尚未录入知识' },
+    sprout: { title: '初学萌芽', hint: '刚记下概念，边界尚模糊' },
+    glitched: { title: '误区短路', hint: '考场发现漏洞，等待纠偏' },
+    structured: { title: '逻辑成型', hint: '结构趋稳，规则开始串联' },
+    mastered: { title: '融会贯通', hint: '核心扎实，高分通过闭卷检验' },
+  },
+  levelShort: {
+    beginner: '零基础',
+    intermediate: '初阶',
+    advanced: '进阶',
+  },
+  levelOptions: {
+    beginner: { label: '零基础', tag: '完全空白，从头教起' },
+    intermediate: { label: '初阶基础', tag: '懂入门前置，直奔核心原理' },
+    advanced: { label: '进阶思维', tag: '懂常规定义，专攻深层边界' },
+  },
+  graphTabFull: '脑内图谱',
+  graphTabShort: '图谱',
+  gapsTabFull: '知识盲区',
+  gapsTabShort: '盲区',
+  coverageTabShort: '原稿',
+  tidyLayout: '整理',
+  tidyLayoutTitle: '重置节点排版',
+  brainEmpty: '大脑为空',
+  gapsEmpty: '暂无知识盲区',
+  gapLabel: (idx) => `疑问 ${idx}`,
+  gapResolved: '已解决',
+  gapAnswerAction: '去解答 →',
+  nodeStatus: {
+    solid: '扎实',
+    vague: '模糊',
+    flawed: '存在误区',
+  },
+  nodeConfidence: (pct) => `置信度 ${pct}%`,
+  nodeFoundation: '前置基础',
+  nodeFoundationShort: '前置',
+  nodeBlamedTag: '考场错因节点',
+  ruleLabelNumbered: (n) => `规则 #${n}`,
+  ruleLabelPlain: '规则',
+  ruleBlamedBadge: '答错依据',
+  ruleBoundary: (cond) => `边界：${cond}`,
+  ruleBoundaryTitle: (cond) => `适用边界：${cond}`,
+  traceMsgTitle: (mid) => `定位原话 ${mid}`,
+  legendVague: '模糊',
+  legendFlawed: '误区',
+  legendSolid: '扎实',
+  coverageTitle: '原稿覆盖度',
+  coverageStatus: {
+    covered: '已讲透',
+    partial: '待补全',
+    flawed: '讲偏了',
+    uncovered: '未讲到',
+  },
+  coverageExtracting: '正在提炼原稿核心考点清单…',
+  coverageMissingPrompt: '尚有文档未生成考点清单',
+  coverageExtractBtn: '提取考点',
+  coverageViewNode: '看节点',
+  coverageTeachAction: '去讲这块 →',
+  coverageFixAction: '去纠偏 →',
+  teachKeyPointPrefix: (title) => `我来给你讲讲「${title}」：`,
+  settingsTitle: '设置',
+  settingsLanguageLabel: '界面语言 / Language',
+  settingsModeLive: '真实大模型模式',
+  settingsModeDemo: '免 Key 演示模式',
+  settingsPresetsLabel: '常用接口预设',
+  settingsModelName: '模型名称',
+  settingsLocalOnly: '仅存本机',
+  settingsDetectOllama: '检测 Ollama',
+  settingsTestConn: '测试连接',
+  settingsCancel: '取消',
+  settingsSave: '保存设置',
+  newModalTitle: '新建课题',
+  newTabFreeTalk: '自由漫谈',
+  newTabCustom: '教材 / 笔记精讲',
+  newTabPresets: '内置学科副本（3 个）',
+  newStudentLevelLabel: '学生知识水平',
+  newStudentNameLabel: '学生昵称',
+  newStartFreeTalk: '开始漫谈',
+  newSubjectLabel: '课题名称 *',
+  newSubjectPlaceholder: '例如：概率论 · 贝叶斯定理 / 操作系统 · 死锁',
+  newNotesLabel: '导入 PDF / Word 文档或粘贴笔记（仅考官可见）',
+  newUploadBtn: '上传 PDF / Word',
+  newParsingBtn: '解析中…',
+  newNotesPlaceholder: '拖入 .pdf / .docx 文档，或直接粘贴笔记与错题解析',
+  newCreateBtn: '创建课题',
+  newCreatingBtn: '初始化课题中…',
+  newPresetQuestions: (c) => `${c} 道辨析题`,
+  chunkUnit: '段',
+  resetTitle: '清空学生大脑',
+  resetSelectHint: '选择要清空的课题',
+  resetSelectAll: '全选',
+  resetUnselectAll: '取消全选',
+  resetCurrentBadge: '当前',
+  resetItemStats: (c, r, m) => `概念 ${c} · 规则 ${r} · 对话 ${m}`,
+  resetConfirm: '确认清空',
+  resetConfirmCount: (c) => `确认清空 (${c})`,
+  miniFreeTalkTitle: '自由漫谈',
+  miniCloseTitle: '关闭伴学窗',
+  miniEmptyActive: (name) => `跟「${name}」聊点什么…`,
+  miniEmptyDefault: '随口聊点什么，直接开始…',
+  miniInputPlaceholder: '输入对话…',
+  miniSendTitle: '发送（Enter）',
+};
+
+const en: Translations = {
+  appTitle: 'Electronic Apprentice',
+  railTopics: 'Study Topics',
+  railNewTopic: 'New Topic',
+  railChat: 'Teaching Chat',
+  railExam: 'Blind Exam & Traceback',
+  railBrain: 'Toggle Explicit Brain Graph',
+  railReset: 'Reset Student Brain',
+  railExport: 'Export Archive (.json)',
+  railImport: 'Import Archive (.json)',
+  railPin: 'Always on Top',
+  railUnpin: 'Unpin Window',
+  railMiniOpen: 'Open Translucent Mini Window',
+  railMiniClose: 'Close Translucent Mini Window',
+  railSettings: (modeDesc) => `Settings (${modeDesc})`,
+  demoModeShort: 'Demo Mode',
+  configuredModelFallback: 'Configured Model',
+  sidebarTitle: 'Topics',
+  sidebarNewFreeTalk: '+ Free-Talk',
+  sidebarNewTopic: '+ Topic',
+  sidebarEmpty: 'No topics yet',
+  freeTalkBadge: 'Chat',
+  sidebarStats: (c, m) => `${c} concepts · ${m}%`,
+  deleteTopic: 'Delete topic',
+  landingHeading: "What's on your mind?",
+  landingPlaceholder: 'Explain something you just learned to start chatting…',
+  landingModeBadge: 'Free-Talk',
+  landingSendTitle: 'Start Free-Talk (Enter)',
+  landingNewStructured: 'New Structured Topic',
+  landingImport: 'Import Archive',
+  examinerRefBadge: 'Ref',
+  pageUnit: 'p',
+  removeRefDoc: 'Remove reference document',
+  resizeDividerTitle: 'Drag to resize (double-click to reset)',
+  docMountedToast: (warn) => `Reference attached for Examiner; extracting key points${warn}`,
+  docWarnNote: (w) => ` (${w})`,
+  exportedToast: 'Student archive exported (.json)',
+  importedToast: (title) => `Imported topic: ${title}`,
+  importFailedToast: (msg) => `Import failed: ${msg}`,
+  miniToggleFailedToast: (msg) => `Mini window error: ${msg}`,
+  chatEmptyFreeTalk: (name) => `What would you like to chat about with ${name}?`,
+  chatEmptyStructured: (name) => `What would you like to teach ${name} today?`,
+  chatPlaceholderFreeTalk: (name) => `Casually explain a concept to ${name}…`,
+  chatPlaceholderStructured: (name) => `Teach ${name} in your own words…`,
+  chatNewTopicTitle: 'New topic or preset',
+  chatAttachDocTitle: 'Upload PDF / Word reference (Examiner-only)',
+  chatBlindExam: 'Blind Exam',
+  chatBrainGraph: 'Brain Graph',
+  chatSendTitle: 'Send (Enter)',
+  chatGoExamDirect: 'Go to Exam',
+  chatDropOverlay: (name) => `Drop to attach as Examiner reference (hidden from ${name})`,
+  chatTracebackBanner: 'Located the source explanation from exam traceback. Clarify or correct below.',
+  chatCloseTip: 'Dismiss',
+  chatTracebackBubbleTag: 'Exam traceback points to this explanation',
+  chatTracebackFixBtn: 'Correct This',
+  chatTracebackFixPrefix: 'Let me correct what I just explained: ',
+  chatQuickAnswerBtn: (q) => `Answer: ${q}`,
+  chatQuickAnswerPrefix: (q) => `About "${q}": `,
+  chatThinkingFreeTalk: (name) => `${name} is thinking…`,
+  chatThinkingStructured: (name) => `Recording brain graph while ${name} takes notes…`,
+  examQuestionTab: (idx) => `Q${idx}`,
+  examGenerateBtn: 'Generate Q',
+  examGeneratingBtn: 'Generating…',
+  examCustomBtn: 'Custom Q',
+  examCustomPromptPlaceholder: 'Enter exam question…',
+  examCustomAnswerPlaceholder: 'Enter reference answer',
+  examCancel: 'Cancel',
+  examAddToBank: 'Add Question',
+  examEmptyHasBrain: 'Generate a targeted question from what you discussed',
+  examEmptyNoBrain: 'Chat a bit first before generating an exam question',
+  examGeneratingLong: 'Generating question…',
+  examBackToChat: 'Back to Chat',
+  examTargetMisconception: (text) => `Boundary probe: ${text}`,
+  examRunBtn: (name) => `Test ${name} (Closed-Book)`,
+  examRunningBtn: 'Reasoning & grading…',
+  examAnswerHeading: (name) => `${name}'s Closed-Book Answer`,
+  examRetries: (count) => `${count} retries`,
+  examHonestAbstentionTitle: 'Honest Abstention (Zero Leakage): ',
+  examHonestAbstentionFallback: 'Required rules or concepts are not in the explicit brain.',
+  examDiagnosisHeading: 'Examiner Diagnosis & Traceback',
+  examVerdictLabel: 'Verdict: ',
+  examMisconceptionLabel: 'Misconception: ',
+  examHintLabel: 'Next Step: ',
+  examDocRefLabel: 'Source Ref: ',
+  examSourceQuoteTag: 'Source Quote',
+  examBackContinue: 'Continue Teaching',
+  examBackFix: 'Fix in Class',
+  examRuleFallback: 'Learned Rule',
+  examConceptFallback: 'Learned Concept',
+  examLocateRuleTitle: (stmt) => `Focus rule: ${stmt}`,
+  examLocateConceptTitle: (label) => `Focus concept: ${label}`,
+  avatarBrainTitle: (name) => `${name}'s Brain`,
+  avatarStageTitle: 'Evolution stages',
+  avatarCloseTitle: 'Close brain panel',
+  stageTitles: {
+    blank: { title: 'Blank', hint: 'Empty brain, ready to learn' },
+    sprout: { title: 'Sprout', hint: 'Initial concepts, boundaries still vague' },
+    glitched: { title: 'Glitched', hint: 'Exam flaw detected, needs correction' },
+    structured: { title: 'Structured', hint: 'Concepts & rules taking shape' },
+    mastered: { title: 'Mastered', hint: 'Solid understanding verified in exam' },
+  },
+  levelShort: {
+    beginner: 'Beginner',
+    intermediate: 'Interm.',
+    advanced: 'Adv.',
+  },
+  levelOptions: {
+    beginner: { label: 'Beginner', tag: 'Blank slate, start from scratch' },
+    intermediate: { label: 'Intermediate', tag: 'Knows basics, focus on core logic' },
+    advanced: { label: 'Advanced', tag: 'Knows definitions, probe edge cases' },
+  },
+  graphTabFull: 'Brain Graph',
+  graphTabShort: 'Graph',
+  gapsTabFull: 'Open Gaps',
+  gapsTabShort: 'Gaps',
+  coverageTabShort: 'Source',
+  tidyLayout: 'Tidy',
+  tidyLayoutTitle: 'Reset node layout',
+  brainEmpty: 'Brain is empty',
+  gapsEmpty: 'No open gaps',
+  gapLabel: (idx) => `Gap ${idx}`,
+  gapResolved: 'Resolved',
+  gapAnswerAction: 'Answer →',
+  nodeStatus: {
+    solid: 'Solid',
+    vague: 'Vague',
+    flawed: 'Flawed',
+  },
+  nodeConfidence: (pct) => `Conf. ${pct}%`,
+  nodeFoundation: 'Foundation',
+  nodeFoundationShort: 'Base',
+  nodeBlamedTag: 'Exam Root Cause',
+  ruleLabelNumbered: (n) => `Rule #${n}`,
+  ruleLabelPlain: 'Rule',
+  ruleBlamedBadge: 'Flawed Basis',
+  ruleBoundary: (cond) => `Scope: ${cond}`,
+  ruleBoundaryTitle: (cond) => `Boundary condition: ${cond}`,
+  traceMsgTitle: (mid) => `Jump to message ${mid}`,
+  legendVague: 'Vague',
+  legendFlawed: 'Flawed',
+  legendSolid: 'Solid',
+  coverageTitle: 'Source Coverage',
+  coverageStatus: {
+    covered: 'Covered',
+    partial: 'Partial',
+    flawed: 'Flawed',
+    uncovered: 'Untaught',
+  },
+  coverageExtracting: 'Extracting key points from source…',
+  coverageMissingPrompt: 'Source key points not extracted yet',
+  coverageExtractBtn: 'Extract',
+  coverageViewNode: 'View Node',
+  coverageTeachAction: 'Teach →',
+  coverageFixAction: 'Fix →',
+  teachKeyPointPrefix: (title) => `Let me explain "${title}": `,
+  settingsTitle: 'Settings',
+  settingsLanguageLabel: '界面语言 / Language',
+  settingsModeLive: 'Live LLM API',
+  settingsModeDemo: 'Zero-Key Demo',
+  settingsPresetsLabel: 'Provider Presets',
+  settingsModelName: 'Model Name',
+  settingsLocalOnly: 'Stored locally only',
+  settingsDetectOllama: 'Detect Ollama',
+  settingsTestConn: 'Test Connection',
+  settingsCancel: 'Cancel',
+  settingsSave: 'Save',
+  newModalTitle: 'New Topic',
+  newTabFreeTalk: 'Free-Talk',
+  newTabCustom: 'Notes / PDF & Word',
+  newTabPresets: 'Built-in Presets (3)',
+  newStudentLevelLabel: 'Student Knowledge Level',
+  newStudentNameLabel: 'Student Name',
+  newStartFreeTalk: 'Start Chatting',
+  newSubjectLabel: 'Topic Title *',
+  newSubjectPlaceholder: 'e.g. Probability · Bayes Theorem / OS · Deadlock',
+  newNotesLabel: 'Upload PDF / Word or paste notes (Examiner-only)',
+  newUploadBtn: 'Upload PDF / Word',
+  newParsingBtn: 'Parsing…',
+  newNotesPlaceholder: 'Drop .pdf / .docx files here, or paste notes & worked examples',
+  newCreateBtn: 'Create Topic',
+  newCreatingBtn: 'Initializing…',
+  newPresetQuestions: (c) => `${c} questions`,
+  chunkUnit: 'sec',
+  resetTitle: 'Reset Student Brain',
+  resetSelectHint: 'Select topics to reset',
+  resetSelectAll: 'Select all',
+  resetUnselectAll: 'Unselect all',
+  resetCurrentBadge: 'Active',
+  resetItemStats: (c, r, m) => `${c} concepts · ${r} rules · ${m} msgs`,
+  resetConfirm: 'Reset',
+  resetConfirmCount: (c) => `Reset (${c})`,
+  miniFreeTalkTitle: 'Free-Talk',
+  miniCloseTitle: 'Close mini window',
+  miniEmptyActive: (name) => `Chat with ${name}…`,
+  miniEmptyDefault: 'Say anything to start…',
+  miniInputPlaceholder: 'Message…',
+  miniSendTitle: 'Send (Enter)',
+};
+
+const DICTIONARIES: Record<AppLanguage, Translations> = { zh, en };
+
+export function getTranslations(lang: AppLanguage | undefined): Translations {
+  return DICTIONARIES[lang === 'en' ? 'en' : 'zh'];
+}
+
+export function useI18n(): { lang: AppLanguage; t: Translations } {
+  const lang = useAppStore((s) => s.settings.language ?? 'zh');
+  return { lang, t: DICTIONARIES[lang === 'en' ? 'en' : 'zh'] };
+}

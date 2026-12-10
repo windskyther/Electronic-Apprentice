@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, X } from 'lucide-react';
+import { useI18n } from '../../i18n/index.js';
 import type { StudySession } from '../../store/db.js';
 
 interface ResetBrainModalProps {
@@ -19,6 +20,7 @@ export function ResetBrainModal({
 }: ResetBrainModalProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const { t } = useI18n();
 
   useEffect(() => {
     if (open) {
@@ -59,7 +61,7 @@ export function ResetBrainModal({
         className="animate-ea-modal w-full max-w-md overflow-hidden rounded-3xl border border-[#e7e0d9] bg-[#faf6f2] shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-[#e7e0d9] bg-white px-6 py-4">
-          <h3 className="text-base font-semibold text-[#1c1917]">清空学生大脑</h3>
+          <h3 className="text-base font-semibold text-[#1c1917]">{t.resetTitle}</h3>
           <button
             type="button"
             onClick={onClose}
@@ -71,14 +73,14 @@ export function ResetBrainModal({
 
         <div className="p-5 space-y-3">
           <div className="flex items-center justify-between text-xs text-[#6e6760]">
-            <span>选择要清空的课题</span>
+            <span>{t.resetSelectHint}</span>
             {sessions.length > 1 && (
               <button
                 type="button"
                 onClick={handleToggleAll}
                 className="font-medium text-[#1c1917] hover:underline cursor-pointer"
               >
-                {allSelected ? '取消全选' : '全选'}
+                {allSelected ? t.resetUnselectAll : t.resetSelectAll}
               </button>
             )}
           </div>
@@ -105,13 +107,16 @@ export function ResetBrainModal({
                       </span>
                       {isCurrent && (
                         <span className="shrink-0 rounded bg-[#f3eeea] px-1.5 py-0.5 text-[10px] text-[#6e6760]">
-                          当前
+                          {t.resetCurrentBadge}
                         </span>
                       )}
                     </div>
                     <div className="mt-1 font-mono text-[10px] text-[#8a827a]">
-                      概念 {s.brain.concepts.length} · 规则 {s.brain.rules.length} · 对话{' '}
-                      {s.brain.messages.length}
+                      {t.resetItemStats(
+                        s.brain.concepts.length,
+                        s.brain.rules.length,
+                        s.brain.messages.length
+                      )}
                     </div>
                   </div>
 
@@ -135,7 +140,7 @@ export function ResetBrainModal({
               onClick={onClose}
               className="rounded-full px-4 py-2 text-xs font-medium text-[#6e6760] hover:bg-[#efeae4] cursor-pointer"
             >
-              取消
+              {t.settingsCancel}
             </button>
             <button
               type="button"
@@ -143,7 +148,9 @@ export function ResetBrainModal({
               onClick={() => void handleConfirm()}
               className="rounded-full bg-rose-600 px-5 py-2 text-xs font-medium text-white transition-colors hover:bg-rose-700 disabled:opacity-45 cursor-pointer"
             >
-              {selectedIds.length > 1 ? `确认清空 (${selectedIds.length})` : '确认清空'}
+              {selectedIds.length > 1
+                ? t.resetConfirmCount(selectedIds.length)
+                : t.resetConfirm}
             </button>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import type { ApprenticeBrain, ApprenticeEmotion } from '@core/index.js';
+import { useI18n } from '../../i18n/index.js';
 
 export type KnowledgeStage = 'blank' | 'sprout' | 'glitched' | 'structured' | 'mastered';
 
@@ -189,7 +190,8 @@ export function ApprenticeMark({
   isThinking?: boolean;
   size?: number;
 }) {
-  const stageMeta = KNOWLEDGE_STAGES.find((s) => s.stage === stage) ?? KNOWLEDGE_STAGES[0];
+  const { t } = useI18n();
+  const stageMeta = t.stageTitles[stage];
 
   return (
     <svg
@@ -197,7 +199,7 @@ export function ApprenticeMark({
       height={size}
       viewBox="0 0 72 72"
       className="shrink-0 overflow-visible"
-      aria-label={`电子学生形态：${stageMeta.title}`}
+      aria-label={`${t.avatarStageTitle}: ${stageMeta.title}`}
     >
       <g key={stage} className="animate-ea-node" style={{ transformOrigin: '36px 40px' }}>
         {/* STAGE 0: BLANK — dashed blueprint silhouette */}
@@ -439,6 +441,7 @@ export function ApprenticeAvatar({
   isThinking,
   onClose,
 }: ApprenticeAvatarProps) {
+  const { t } = useI18n();
   const [showGuide, setShowGuide] = useState(false);
   const stage = getKnowledgeStage(brain);
 
@@ -448,7 +451,7 @@ export function ApprenticeAvatar({
         <button
           type="button"
           onClick={() => setShowGuide((v) => !v)}
-          title="头型阶段"
+          title={t.avatarStageTitle}
           className="rounded-xl p-0.5 transition-transform duration-200 hover:scale-105 active:scale-95 cursor-pointer"
         >
           <ApprenticeMark emotion={emotion} stage={stage} isThinking={isThinking} size={48} />
@@ -458,21 +461,17 @@ export function ApprenticeAvatar({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-sm font-semibold text-[#1c1917]">
-                {brain.apprenticeName}的显式大脑
+                {t.avatarBrainTitle(brain.apprenticeName)}
               </span>
               <span className="shrink-0 rounded-md bg-[#ece6df] px-1.5 py-0.5 text-[10px] font-medium text-[#57534e]">
-                {brain.studentLevel === 'advanced'
-                  ? '进阶'
-                  : brain.studentLevel === 'intermediate'
-                    ? '初阶'
-                    : '零基础'}
+                {t.levelShort[brain.studentLevel ?? 'beginner']}
               </span>
             </div>
             {onClose && (
               <button
                 type="button"
                 onClick={onClose}
-                title="关闭显式大脑"
+                title={t.avatarCloseTitle}
                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[#78716c] transition-colors hover:bg-[#e8e1da] hover:text-[#1c1917] active:scale-95 cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -512,10 +511,11 @@ export function ApprenticeAvatar({
             <div className="grid grid-cols-5 gap-1.5">
               {KNOWLEDGE_STAGES.map((item) => {
                 const active = item.stage === stage;
+                const stageMeta = t.stageTitles[item.stage];
                 return (
                   <div
                     key={item.stage}
-                    title={item.hint}
+                    title={stageMeta.hint}
                     className={`flex flex-col items-center rounded-xl border px-1 py-2 text-center transition-colors ${
                       active
                         ? 'border-[#1c1917] bg-[#faf6f2]'
@@ -527,7 +527,7 @@ export function ApprenticeAvatar({
                       stage={item.stage}
                       size={32}
                     />
-                    <span className="mt-1 text-[10px] font-medium text-[#1c1917]">{item.title}</span>
+                    <span className="mt-1 text-[10px] font-medium text-[#1c1917]">{stageMeta.title}</span>
                   </div>
                 );
               })}

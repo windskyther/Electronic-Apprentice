@@ -568,6 +568,49 @@ ${docBlock}
 }
 
 /**
+ * Role 3D: Examiner Document Outline Extractor (一次性提炼文档核心考点清单，用于「原稿覆盖度」对比)
+ */
+export function buildDocumentOutlineMessages(
+  subject: string,
+  fileName: string,
+  documentDigest: string
+): ChatMessage[] {
+  return [
+    {
+      role: 'system',
+      content: `你是「电子学生」系统的文档考点提炼官。请从用户上传的参考文档摘录中，提炼出 **5~10 个最核心的知识点清单**，用于后续实时对照老师“已经教透了哪些、还漏讲了哪些”。
+
+## 提炼要求
+1. 每个考点必须精炼具体，\`title\` 控制在 4~18 字，\`summary\` 用一句话概括核心规律或易漏前提边界（不超过 45 字）。
+2. \`location\` 必须尽量保留原文摘录里的 \`[来源：文件名 · 页码/章节]\` 位置标记（例如 \`第 4 页\` 或 \`一、牛顿第一定律\`）。
+3. 剔除封面、目录、致谢、纯格式废话，只保留真正需要学生理解讲透的核心概念、原理与边界条件。
+4. 严格输出合法 JSON：
+{
+  "keyPoints": [
+    {
+      "id": "kp1",
+      "title": "核心考点名",
+      "summary": "一句话概括核心原理与关键边界",
+      "location": "第 4 页"
+    }
+  ]
+}`,
+    },
+    {
+      role: 'user',
+      content: `课题：${subject}
+文件名：${fileName}
+文档内容摘录：
+"""
+${documentDigest}
+"""
+
+请提炼 5~10 个核心知识点清单并输出 JSON：`,
+    },
+  ];
+}
+
+/**
  * Baseline Control Prompt (仅用于 eval/ 对比实验)
  */
 export function buildBaselineRoleplayExamMessages(

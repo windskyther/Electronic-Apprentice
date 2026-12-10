@@ -1,4 +1,5 @@
 import { strFromU8, unzipSync } from 'fflate';
+import type { ApprenticeBrain } from '../brain/schema.js';
 
 export type DocumentFileType = 'pdf' | 'docx' | 'text';
 
@@ -10,6 +11,13 @@ export interface DocumentChunk {
   text: string;
 }
 
+export interface DocumentKeyPoint {
+  id: string;
+  title: string;
+  summary: string;
+  location: string;
+}
+
 export interface ReferenceDocument {
   id: string;
   sessionId: string;
@@ -19,7 +27,32 @@ export interface ReferenceDocument {
   totalChars: number;
   scannedPagesWarning?: string;
   chunks: DocumentChunk[];
+  outline?: DocumentKeyPoint[];
   createdAt: number;
+}
+
+export type CoverageStatus = 'covered' | 'partial' | 'flawed' | 'uncovered';
+
+export interface DocumentCoverageItem {
+  id: string;
+  documentId: string;
+  fileName: string;
+  title: string;
+  summary: string;
+  location: string;
+  status: CoverageStatus;
+  matchedNodeId?: string;
+  matchedLabel?: string;
+}
+
+export interface DocumentCoverageSummary {
+  items: DocumentCoverageItem[];
+  total: number;
+  covered: number;
+  partial: number;
+  flawed: number;
+  uncovered: number;
+  coveragePercent: number;
 }
 
 export type ParsedDocumentDraft = Omit<ReferenceDocument, 'sessionId'>;
@@ -414,4 +447,145 @@ export function buildStudyMaterialDigest(
   }
 
   return parts.join('\n\n');
+}
+
+function jaccardAndRecallScore(queryTokens: Set<string>, targetTokens: Set<string>): number {
+  if (queryTokens.size === 0 || targetTokens.size === 0) return 0;
+  let overlap = 0;
+  for (const t of queryTokens) {
+    if (targetTokens.has(t)) overlap += 1;
+  }
+  if (overlap === 0) return 0;
+  const recall = overlap / queryTokens.size;
+  const precision = overlap / targetTokens.size;
+  return recall * 0.72 + precision * 0.28;
+}
+
+/**
+ * Deterministically compares the document's extracted outline key points against
+ * the student's live explicit Brain Graph — zero extra LLM calls per turn!
+ */
+export function computeDocumentCoverage(
+  documents: ReferenceDocument[],
+  brain: ApprenticeBrain
+): DocumentCoverageSummary {
+  const items: DocumentCoverageItem[] = [];
+
+  const conceptEntries = brain.concepts.map((c) => ({
+    concept: c,
+    labelLower: c.label.trim().toLowerCase(),
+    tokens: new Set(tokenizeForSearch(`${c.label} ${c.understanding}`)),
+  }));
+
+  const conceptStatusById = new Map(brain.concepts.map((c) => [c.id, c.status]));
+
+  const ruleEntries = brain.rules.map((r) => ({
+    rule: r,
+    tokens: new Set(tokenizeForSearch(`${r.statement} ${r.condition}`)),
+  }));
+
+  for (const doc of documents) {
+    const outline = doc.outline ?? [];
+    for (const kp of outline) {
+      const titleLower = kp.title.trim().toLowerCase();
+      const titleTokens = new Set(tokenizeForSearch(kp.title));
+      const fullTokens = new Set(tokenizeForSearch(`${kp.title} ${kp.summary}`));
+
+      let bestConcept: { id: string; label: string; status: 'vague' | 'flawed' | 'solid'; score: number } | null = null;
+
+      for (const entry of conceptEntries) {
+        const directSubstring =
+          titleLower.length >= 2 &&
+          entry.labelLower.length >= 2 &&
+          (entry.labelLower.includes(titleLower) || titleLower.includes(entry.labelLower));
+        const titleSim = jaccardAndRecallScore(titleTokens, entry.tokens);
+        const fullSim = jaccardAndRecallScore(fullTokens, entry.tokens);
+        const score = Math.max(directSubstring ? 0.85 : 0, titleSim * 0.95, fullSim);
+
+        if (score >= 0.28 && (!bestConcept || score > bestConcept.score)) {
+          bestConcept = {
+            id: entry.concept.id,
+            label: entry.concept.label,
+            status: entry.concept.status,
+            score,
+          };
+        }
+      }
+
+      let bestRule: { id: string; hasBoundary: boolean; hasFlawedConcept: boolean; score: number } | null = null;
+      for (const entry of ruleEntries) {
+        const titleSim = jaccardAndRecallScore(titleTokens, entry.tokens);
+        const fullSim = jaccardAndRecallScore(fullTokens, entry.tokens);
+        const score = Math.max(titleSim * 0.9, fullSim);
+        if (score >= 0.26 && (!bestRule || score > bestRule.score)) {
+          const hasFlawedConcept = entry.rule.relatedConceptIds.some(
+            (cid) => conceptStatusById.get(cid) === 'flawed'
+          );
+          bestRule = {
+            id: entry.rule.id,
+            hasBoundary: !entry.rule.condition.includes('未说明'),
+            hasFlawedConcept,
+            score,
+          };
+        }
+      }
+
+      let status: CoverageStatus = 'uncovered';
+      let matchedNodeId: string | undefined;
+      let matchedLabel: string | undefined;
+
+      if (bestConcept) {
+        matchedNodeId = bestConcept.id;
+        matchedLabel = bestConcept.label;
+        if (bestConcept.status === 'flawed') {
+          status = 'flawed';
+        } else if (bestConcept.status === 'solid') {
+          status = 'covered';
+        } else {
+          status = 'partial';
+        }
+      } else if (bestRule) {
+        matchedNodeId = bestRule.id;
+        if (bestRule.hasFlawedConcept) {
+          status = 'flawed';
+        } else if (bestRule.hasBoundary && bestRule.score >= 0.42) {
+          status = 'covered';
+        } else {
+          status = 'partial';
+        }
+      }
+
+      items.push({
+        id: `${doc.id}_${kp.id}`,
+        documentId: doc.id,
+        fileName: doc.fileName,
+        title: kp.title,
+        summary: kp.summary,
+        location: kp.location,
+        status,
+        matchedNodeId,
+        matchedLabel,
+      });
+    }
+  }
+
+  const total = items.length;
+  const covered = items.filter((i) => i.status === 'covered').length;
+  const partial = items.filter((i) => i.status === 'partial').length;
+  const flawed = items.filter((i) => i.status === 'flawed').length;
+  const uncovered = items.filter((i) => i.status === 'uncovered').length;
+  const coveragePercent =
+    total === 0
+      ? 0
+      : Math.round(((covered + partial * 0.5 + flawed * 0.2) / total) * 100);
+
+  return {
+    items,
+    total,
+    covered,
+    partial,
+    flawed,
+    uncovered,
+    coveragePercent,
+  };
 }

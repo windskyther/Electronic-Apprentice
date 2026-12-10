@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   Controls,
@@ -15,8 +15,16 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { ArrowUpRight, LayoutGrid } from 'lucide-react';
-import type { ApprenticeBrain, ConceptNode, LearnedRule } from '@core/index.js';
+import { AlertTriangle, ArrowUpRight, LayoutGrid, Loader2, Sparkles } from 'lucide-react';
+import {
+  computeDocumentCoverage,
+  type ApprenticeBrain,
+  type ConceptNode,
+  type CoverageStatus,
+  type LearnedRule,
+  type ReferenceDocument,
+} from '@core/index.js';
+import { useI18n } from '../../i18n/index.js';
 
 interface ConceptNodeData extends Record<string, unknown> {
   concept: ConceptNode;
@@ -32,17 +40,18 @@ interface RuleNodeData extends Record<string, unknown> {
   onTraceMessage: (msgId: string) => void;
 }
 
-const STATUS_DOT: Record<ConceptNode['status'], { dot: string; label: string }> = {
-  solid: { dot: 'bg-emerald-600', label: '扎实' },
-  vague: { dot: 'bg-amber-500', label: '模糊' },
-  flawed: { dot: 'bg-rose-600', label: '存在误区' },
+const STATUS_DOT: Record<ConceptNode['status'], string> = {
+  solid: 'bg-emerald-600',
+  vague: 'bg-amber-500',
+  flawed: 'bg-rose-600',
 };
 
 const ConceptCardNode = memo(function ConceptCardNode({
   data,
 }: NodeProps<Node<ConceptNodeData>>) {
+  const { t } = useI18n();
   const { concept, isBlamed, isHighlighted, onTraceMessage } = data;
-  const st = STATUS_DOT[concept.status];
+  const dotClass = STATUS_DOT[concept.status];
 
   return (
     <div
@@ -57,14 +66,14 @@ const ConceptCardNode = memo(function ConceptCardNode({
       <Handle type="target" position={Position.Top} className="!h-2 !w-2 !border-[#fff] !bg-[#a8a29e]" />
 
       <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className={`h-2 w-2 shrink-0 rounded-full transition-colors duration-300 ${st.dot}`} />
-          <span className="truncate text-[13px] font-semibold text-[#1c1917]">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className={`h-2 w-2 shrink-0 rounded-full transition-colors duration-300 ${dotClass}`} />
+          <span className="truncate text-[13px] font-semibold text-[#1c1917]" title={concept.label}>
             {concept.label}
           </span>
         </div>
-        <span className="shrink-0 font-mono text-[10px] text-[#78716c]">
-          {concept.id} · {st.label}
+        <span className="shrink-0 text-[10px] font-medium text-[#78716c]">
+          {t.nodeStatus[concept.status]}
         </span>
       </div>
 
@@ -74,12 +83,12 @@ const ConceptCardNode = memo(function ConceptCardNode({
 
       <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#f0eae4] pt-2">
         <span className="font-mono text-[10px] text-[#9b938b]">
-          置信度 {Math.round(concept.confidence * 100)}%
+          {t.nodeConfidence(Math.round(concept.confidence * 100))}
         </span>
         <div className="flex flex-wrap gap-1">
           {concept.origin === 'foundation' && concept.sourceMessageIds.length === 0 ? (
             <span className="rounded-md bg-[#f3eeea] px-1.5 py-0.5 text-[10px] font-medium text-[#6e6760]">
-              前置基础
+              {t.nodeFoundation}
             </span>
           ) : (
             concept.sourceMessageIds.map((mid) => (
@@ -91,7 +100,7 @@ const ConceptCardNode = memo(function ConceptCardNode({
                   onTraceMessage(mid);
                 }}
                 className="nodrag inline-flex items-center gap-0.5 rounded-md border border-[#e7e0d9] bg-[#faf6f2] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#1c1917] transition-colors duration-150 hover:border-[#1c1917] hover:bg-[#1c1917] hover:text-white cursor-pointer"
-                title={`定位原话 ${mid}`}
+                title={t.traceMsgTitle(mid)}
               >
                 {mid}
                 <ArrowUpRight className="h-2.5 w-2.5" />
@@ -103,7 +112,7 @@ const ConceptCardNode = memo(function ConceptCardNode({
 
       {isBlamed && (
         <div className="mt-2 rounded-lg border border-rose-200/80 bg-rose-50 px-2 py-1 text-center text-[10px] font-semibold text-rose-700">
-          考场错因节点
+          {t.nodeBlamedTag}
         </div>
       )}
 
@@ -113,8 +122,10 @@ const ConceptCardNode = memo(function ConceptCardNode({
 });
 
 const RuleCardNode = memo(function RuleCardNode({ data }: NodeProps<Node<RuleNodeData>>) {
+  const { t } = useI18n();
   const { rule, isBlamed, isHighlighted, onTraceMessage } = data;
-  const missingBoundary = rule.condition.includes('未说明');
+  const missingBoundary =
+    rule.condition.includes('未说明') || /unspecified|unknown|missing/i.test(rule.condition);
 
   return (
     <div
@@ -129,12 +140,12 @@ const RuleCardNode = memo(function RuleCardNode({ data }: NodeProps<Node<RuleNod
       <Handle type="target" position={Position.Top} className="!h-2 !w-2 !border-[#fff] !bg-[#78716c]" />
 
       <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-[#78716c]">
-          规则 · {rule.id}
+        <span className="text-[10px] font-semibold tracking-wide text-[#78716c]">
+          {/^r\d+$/.test(rule.id) ? t.ruleLabelNumbered(rule.id.slice(1)) : t.ruleLabelPlain}
         </span>
         {isBlamed && (
-          <span className="rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-medium text-white">
-            答错依据
+          <span className="shrink-0 rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-medium text-white">
+            {t.ruleBlamedBadge}
           </span>
         )}
       </div>
@@ -148,15 +159,15 @@ const RuleCardNode = memo(function RuleCardNode({ data }: NodeProps<Node<RuleNod
           className={`truncate text-[10px] font-medium ${
             missingBoundary ? 'text-amber-700' : 'text-[#6e6760]'
           }`}
-          title={`适用边界：${rule.condition}`}
+          title={t.ruleBoundaryTitle(rule.condition)}
         >
-          边界：{rule.condition}
+          {t.ruleBoundary(rule.condition)}
         </span>
 
         <div className="flex shrink-0 gap-1">
           {rule.origin === 'foundation' && rule.sourceMessageIds.length === 0 ? (
             <span className="rounded-md bg-[#efeae4] px-1.5 py-0.5 text-[10px] font-medium text-[#6e6760]">
-              前置
+              {t.nodeFoundationShort}
             </span>
           ) : (
             rule.sourceMessageIds.map((mid) => (
@@ -168,7 +179,7 @@ const RuleCardNode = memo(function RuleCardNode({ data }: NodeProps<Node<RuleNod
                   onTraceMessage(mid);
                 }}
                 className="nodrag inline-flex items-center gap-0.5 rounded-md border border-[#e7e0d9] bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#1c1917] transition-colors duration-150 hover:border-[#1c1917] hover:bg-[#1c1917] hover:text-white cursor-pointer"
-                title={`定位原话 ${mid}`}
+                title={t.traceMsgTitle(mid)}
               >
                 {mid}
                 <ArrowUpRight className="h-2.5 w-2.5" />
@@ -237,6 +248,8 @@ function BrainCameraController({
 
 interface BrainGraphProps {
   brain: ApprenticeBrain;
+  documents?: ReferenceDocument[];
+  isExtractingOutline?: boolean;
   blamedRuleIds: string[];
   blamedConceptIds: string[];
   highlightedNodeId: string | null;
@@ -244,10 +257,34 @@ interface BrainGraphProps {
   resizeTick?: number;
   onTraceMessage: (msgId: string) => void;
   onPickGapToAnswer: (gapQuestion: string) => void;
+  onPickKeyPointToTeach?: (title: string) => void;
+  onExtractOutlines?: () => void;
+  onFocusNode?: (nodeId: string) => void;
 }
+
+const COVERAGE_STYLE: Record<CoverageStatus, { dot: string; badge: string }> = {
+  covered: {
+    dot: 'bg-emerald-600',
+    badge: 'text-emerald-700 bg-emerald-50',
+  },
+  partial: {
+    dot: 'bg-amber-500',
+    badge: 'text-amber-700 bg-amber-50',
+  },
+  flawed: {
+    dot: 'bg-rose-600',
+    badge: 'text-rose-700 bg-rose-50',
+  },
+  uncovered: {
+    dot: 'bg-[#cfc6bd]',
+    badge: 'text-[#6e6760] bg-[#f3eeea]',
+  },
+};
 
 export function BrainGraph({
   brain,
+  documents = [],
+  isExtractingOutline = false,
   blamedRuleIds,
   blamedConceptIds,
   highlightedNodeId,
@@ -255,12 +292,31 @@ export function BrainGraph({
   resizeTick = 0,
   onTraceMessage,
   onPickGapToAnswer,
+  onPickKeyPointToTeach,
+  onExtractOutlines,
+  onFocusNode,
 }: BrainGraphProps) {
-  const [subView, setSubView] = useState<'graph' | 'gaps'>('graph');
+  const { lang, t } = useI18n();
+  const [subView, setSubView] = useState<'graph' | 'gaps' | 'coverage'>('graph');
   const [hasCustomLayout, setHasCustomLayout] = useState(false);
   const [layoutResetTick, setLayoutResetTick] = useState(0);
   const [nodes, setNodes, onNodesChangeInternal] = useNodesState<Node>([]);
   const [edges, setEdges] = useEdgesState<Edge>([]);
+
+  const hasDocuments = documents.length > 0;
+  const hasMissingOutlines = documents.some((d) => !d.outline || d.outline.length === 0);
+  const scannedWarnings = documents.filter((d) => Boolean(d.scannedPagesWarning));
+
+  const coverage = useMemo(
+    () => computeDocumentCoverage(documents, brain),
+    [documents, brain]
+  );
+
+  useEffect(() => {
+    if (!hasDocuments && subView === 'coverage') {
+      setSubView('graph');
+    }
+  }, [hasDocuments, subView]);
 
   const onTraceRef = useRef(onTraceMessage);
   onTraceRef.current = onTraceMessage;
@@ -397,31 +453,41 @@ export function BrainGraph({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Gliding sub-view toggle */}
-      <div className="flex items-center justify-between border-b border-[#e7e0d9] px-4 py-2">
-        <div className="relative grid grid-cols-2 rounded-lg bg-[#ece6df] p-0.5 text-xs">
+      <div className="flex items-center justify-between gap-2 border-b border-[#e7e0d9] px-4 py-2">
+        <div
+          className={`relative grid rounded-lg bg-[#ece6df] p-0.5 text-xs ${
+            hasDocuments ? 'grid-cols-3' : 'grid-cols-2'
+          }`}
+        >
           <span
             aria-hidden="true"
-            className={`pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-[#1c1917] transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              subView === 'gaps' ? 'translate-x-full' : 'translate-x-0'
+            className={`pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-md bg-[#1c1917] transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              hasDocuments ? 'w-[calc(33.333%-1.5px)]' : 'w-[calc(50%-2px)]'
+            } ${
+              subView === 'coverage'
+                ? 'translate-x-[200%]'
+                : subView === 'gaps'
+                  ? 'translate-x-full'
+                  : 'translate-x-0'
             }`}
           />
           <button
             type="button"
             onClick={() => setSubView('graph')}
-            className={`relative z-10 rounded-md px-3 py-1 font-medium transition-colors duration-200 cursor-pointer ${
+            className={`relative z-10 rounded-md px-2.5 py-1 font-medium whitespace-nowrap transition-colors duration-200 cursor-pointer ${
               subView === 'graph' ? 'text-white' : 'text-[#6e6760] hover:text-[#1c1917]'
             }`}
           >
-            脑内图谱
+            {hasDocuments ? t.graphTabShort : t.graphTabFull}
           </button>
           <button
             type="button"
             onClick={() => setSubView('gaps')}
-            className={`relative z-10 inline-flex items-center justify-center gap-1 rounded-md px-3 py-1 font-medium transition-colors duration-200 cursor-pointer ${
+            className={`relative z-10 inline-flex items-center justify-center gap-1 rounded-md px-2.5 py-1 font-medium whitespace-nowrap transition-colors duration-200 cursor-pointer ${
               subView === 'gaps' ? 'text-white' : 'text-[#6e6760] hover:text-[#1c1917]'
             }`}
           >
-            知识盲区
+            {hasDocuments ? t.gapsTabShort : t.gapsTabFull}
             {openGaps.length > 0 && (
               <span
                 className={`font-mono text-[10px] ${
@@ -432,6 +498,30 @@ export function BrainGraph({
               </span>
             )}
           </button>
+          {hasDocuments && (
+            <button
+              type="button"
+              onClick={() => setSubView('coverage')}
+              className={`relative z-10 inline-flex items-center justify-center gap-1 rounded-md px-2.5 py-1 font-medium whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+                subView === 'coverage' ? 'text-white' : 'text-[#6e6760] hover:text-[#1c1917]'
+              }`}
+            >
+              {t.coverageTabShort}
+              {isExtractingOutline ? (
+                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              ) : (
+                coverage.total > 0 && (
+                  <span
+                    className={`font-mono text-[10px] ${
+                      subView === 'coverage' ? 'text-stone-300' : 'text-[#6e6760]'
+                    }`}
+                  >
+                    {coverage.coveragePercent}%
+                  </span>
+                )
+              )}
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -439,11 +529,11 @@ export function BrainGraph({
             <button
               type="button"
               onClick={handleResetLayout}
-              title="重置节点排版"
+              title={t.tidyLayoutTitle}
               className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-[#6e6760] transition-colors hover:bg-[#e8e1da] hover:text-[#1c1917] cursor-pointer"
             >
               <LayoutGrid className="h-3 w-3" />
-              整理
+              {t.tidyLayout}
             </button>
           )}
           <span className="font-mono text-[10px] text-[#9b938b]">v{brain.version}</span>
@@ -451,14 +541,153 @@ export function BrainGraph({
       </div>
 
       {/* Content */}
-      {subView === 'gaps' ? (
+      {subView === 'coverage' && hasDocuments ? (
+        <div key="coverage" className="animate-ea-fade-in flex-1 overflow-y-auto p-4 space-y-3">
+          {/* Compact Coverage Progress Header */}
+          {coverage.total > 0 && (
+            <div className="rounded-2xl border border-[#e7e0d9] bg-white p-3.5 copilot-card-shadow">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#1c1917]">{t.coverageTitle}</span>
+                <span className="font-mono font-semibold text-[#1c1917] tabular-nums">
+                  {coverage.coveragePercent}%
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#ece6df]">
+                <div
+                  className="h-full rounded-full bg-[#1c1917] transition-all duration-500"
+                  style={{ width: `${coverage.coveragePercent}%` }}
+                />
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[#6e6760]">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                  {t.coverageStatus.covered} {coverage.covered}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                  {t.coverageStatus.partial} {coverage.partial}
+                </span>
+                {coverage.flawed > 0 && (
+                  <span className="inline-flex items-center gap-1 text-rose-700">
+                    <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />
+                    {t.coverageStatus.flawed} {coverage.flawed}
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#cfc6bd]" />
+                  {t.coverageStatus.uncovered} {coverage.uncovered}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Scanned / Image PDF Pages Warning */}
+          {scannedWarnings.map((doc) => (
+            <div
+              key={doc.id}
+              className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-[11px] leading-snug text-amber-900"
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <span className="break-words">
+                {doc.fileName}
+                {lang === 'zh' ? '：' : ': '}
+                {doc.scannedPagesWarning}
+              </span>
+            </div>
+          ))}
+
+          {/* Extracting or Missing Outline Prompt */}
+          {isExtractingOutline ? (
+            <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#e7e0d9] bg-white px-4 py-6 text-xs text-[#6e6760]">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1c1917]" />
+              {t.coverageExtracting}
+            </div>
+          ) : (
+            hasMissingOutlines &&
+            onExtractOutlines && (
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#e7e0d9] bg-white px-3.5 py-2.5 text-xs">
+                <span className="text-[#57534e]">{t.coverageMissingPrompt}</span>
+                <button
+                  type="button"
+                  onClick={onExtractOutlines}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1c1917] px-3 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#332e2b] cursor-pointer"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {t.coverageExtractBtn}
+                </button>
+              </div>
+            )
+          )}
+
+          {/* Key Point Coverage List */}
+          {coverage.items.map((item) => {
+            const st = COVERAGE_STYLE[item.status];
+            return (
+              <div
+                key={item.id}
+                className={`animate-ea-fade-up rounded-2xl border bg-white p-3.5 transition-all duration-200 ${
+                  item.status === 'flawed'
+                    ? 'border-rose-300'
+                    : item.status === 'covered'
+                      ? 'border-[#e7e0d9] opacity-85'
+                      : 'border-[#e7e0d9] copilot-card-shadow hover:border-[#cfc6bd]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${st.dot}`} />
+                    <span
+                      className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${st.badge}`}
+                    >
+                      {t.coverageStatus[item.status]}
+                    </span>
+                    <span className="truncate font-mono text-[10px] text-[#9b938b]">
+                      {item.location}
+                    </span>
+                  </div>
+
+                  {item.status === 'covered' && item.matchedNodeId && onFocusNode ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubView('graph');
+                        onFocusNode(item.matchedNodeId!);
+                      }}
+                      className="shrink-0 text-[11px] font-medium text-[#57534e] underline decoration-[#d6cec6] underline-offset-4 transition-colors hover:text-[#1c1917] hover:decoration-[#1c1917] cursor-pointer"
+                    >
+                      {t.coverageViewNode}
+                    </button>
+                  ) : (
+                    onPickKeyPointToTeach && (
+                      <button
+                        type="button"
+                        onClick={() => onPickKeyPointToTeach(item.title)}
+                        className="shrink-0 text-[11px] font-medium text-[#1c1917] underline decoration-[#d6cec6] underline-offset-4 transition-colors hover:decoration-[#1c1917] cursor-pointer"
+                      >
+                        {item.status === 'flawed' ? t.coverageFixAction : t.coverageTeachAction}
+                      </button>
+                    )
+                  )}
+                </div>
+
+                <div className="mt-1.5 text-xs font-semibold text-[#1c1917]">{item.title}</div>
+                {item.summary && (
+                  <p className="mt-1 text-[11.5px] leading-relaxed text-[#6e6760]">
+                    {item.summary}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : subView === 'gaps' ? (
         <div key="gaps" className="animate-ea-fade-in flex-1 overflow-y-auto p-4 space-y-2.5">
           {brain.gaps.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center py-10 text-center">
-              <p className="text-xs font-medium text-[#6e6760]">暂无知识盲区</p>
+              <p className="text-xs font-medium text-[#6e6760]">{t.gapsEmpty}</p>
             </div>
           ) : (
-            brain.gaps.map((gap) => (
+            brain.gaps.map((gap, idx) => (
               <div
                 key={gap.id}
                 className={`animate-ea-fade-up rounded-2xl border p-3.5 transition-all duration-200 ${
@@ -468,18 +697,18 @@ export function BrainGraph({
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <span className="font-mono text-[10px] font-semibold text-[#78716c]">
-                    {gap.id}
+                  <span className="text-[10px] font-semibold text-[#78716c]">
+                    {t.gapLabel(idx + 1)}
                   </span>
                   {gap.resolved ? (
-                    <span className="text-[11px] font-medium text-emerald-700">已解决</span>
+                    <span className="text-[11px] font-medium text-emerald-700">{t.gapResolved}</span>
                   ) : (
                     <button
                       type="button"
                       onClick={() => onPickGapToAnswer(gap.question)}
                       className="text-[11px] font-medium text-[#1c1917] underline decoration-[#d6cec6] underline-offset-4 transition-colors hover:decoration-[#1c1917] cursor-pointer"
                     >
-                      去解答 →
+                      {t.gapAnswerAction}
                     </button>
                   )}
                 </div>
@@ -491,7 +720,7 @@ export function BrainGraph({
       ) : isEmpty ? (
         <div key="empty" className="animate-ea-fade-in flex flex-1 flex-col items-center justify-center px-6 text-center">
           <div className="h-2 w-2 rounded-full bg-[#d6cec6]" />
-          <p className="mt-3 text-xs font-medium text-[#57534e]">大脑为空</p>
+          <p className="mt-3 text-xs font-medium text-[#57534e]">{t.brainEmpty}</p>
         </div>
       ) : (
         <div key="graph" className="relative flex-1 min-h-[240px]">
@@ -522,15 +751,15 @@ export function BrainGraph({
           <div className="pointer-events-none absolute bottom-3 right-3 flex items-center gap-3 rounded-full border border-[#e7e0d9] bg-white/95 px-3 py-1 text-[10px] font-medium text-[#6e6760] backdrop-blur-xs">
             <span className="inline-flex items-center gap-1">
               <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-              模糊
+              {t.legendVague}
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />
-              误区
+              {t.legendFlawed}
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
-              扎实
+              {t.legendSolid}
             </span>
           </div>
         </div>

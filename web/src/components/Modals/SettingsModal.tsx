@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Check, Eye, EyeOff, Loader2, Lock, X } from 'lucide-react';
+import { Check, Eye, EyeOff, Globe, Loader2, Lock, X } from 'lucide-react';
+import { getTranslations } from '../../i18n/index.js';
 import { detectLocalOllama } from '../../platform/desktop.js';
 import { LLM_PROVIDER_PRESETS } from '../../presets/index.js';
-import type { AppSettings } from '../../store/db.js';
+import type { AppLanguage, AppSettings } from '../../store/db.js';
 
 interface SettingsModalProps {
   open: boolean;
@@ -21,6 +22,7 @@ export function SettingsModal({
   onSave,
   onTestConnection,
 }: SettingsModalProps) {
+  const [language, setLanguage] = useState<AppLanguage>(settings.language ?? 'zh');
   const [mode, setMode] = useState<'demo' | 'live'>(settings.mode);
   const [baseUrl, setBaseUrl] = useState(settings.baseUrl);
   const [apiKey, setApiKey] = useState(settings.apiKey);
@@ -32,6 +34,7 @@ export function SettingsModal({
 
   useEffect(() => {
     if (open) {
+      setLanguage(settings.language ?? 'zh');
       setMode(settings.mode);
       setBaseUrl(settings.baseUrl);
       setApiKey(settings.apiKey);
@@ -41,6 +44,13 @@ export function SettingsModal({
   }, [open, settings]);
 
   if (!open) return null;
+
+  const t = getTranslations(language);
+
+  const handleLanguageChange = (nextLang: AppLanguage) => {
+    setLanguage(nextLang);
+    void onSave({ language: nextLang });
+  };
 
   const handleTest = async () => {
     setTesting(true);
@@ -53,7 +63,7 @@ export function SettingsModal({
   const handleDetectOllama = async () => {
     setDetectingOllama(true);
     setTestResult(null);
-    const res = await detectLocalOllama();
+    const res = await detectLocalOllama(language);
     if (res.ok && res.models[0]) {
       setBaseUrl('http://localhost:11434/v1');
       setApiKey('ollama');
@@ -65,7 +75,13 @@ export function SettingsModal({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onSave({ mode, baseUrl: baseUrl.trim(), apiKey: apiKey.trim(), model: model.trim() });
+    await onSave({
+      language,
+      mode,
+      baseUrl: baseUrl.trim(),
+      apiKey: apiKey.trim(),
+      model: model.trim(),
+    });
     onClose();
   };
 
@@ -79,7 +95,7 @@ export function SettingsModal({
         className="animate-ea-modal w-full max-w-xl overflow-hidden rounded-3xl border border-[#e7e0d9] bg-[#faf6f2] shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-[#e7e0d9] bg-white px-6 py-4">
-          <h3 className="text-base font-semibold text-[#1c1917]">模型设置</h3>
+          <h3 className="text-base font-semibold text-[#1c1917]">{t.settingsTitle}</h3>
           <button
             type="button"
             onClick={onClose}
@@ -90,6 +106,40 @@ export function SettingsModal({
         </div>
 
         <form onSubmit={handleSave} className="p-6 space-y-4">
+          {/* Language Switcher */}
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#e7e0d9] bg-white px-4 py-2.5">
+            <span className="inline-flex items-center gap-2 text-xs font-medium text-[#1c1917]">
+              <Globe className="h-3.5 w-3.5 text-[#6e6760]" />
+              {t.settingsLanguageLabel}
+            </span>
+            <div className="relative grid grid-cols-2 rounded-lg bg-[#ece6df] p-0.5 text-xs">
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-[#1c1917] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  language === 'en' ? 'translate-x-full' : 'translate-x-0'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => handleLanguageChange('zh')}
+                className={`relative z-10 rounded-md px-3 py-1 font-medium transition-colors cursor-pointer ${
+                  language === 'zh' ? 'text-white' : 'text-[#6e6760] hover:text-[#1c1917]'
+                }`}
+              >
+                中文
+              </button>
+              <button
+                type="button"
+                onClick={() => handleLanguageChange('en')}
+                className={`relative z-10 rounded-md px-3 py-1 font-medium transition-colors cursor-pointer ${
+                  language === 'en' ? 'text-white' : 'text-[#6e6760] hover:text-[#1c1917]'
+                }`}
+              >
+                English
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
@@ -101,7 +151,7 @@ export function SettingsModal({
               }`}
             >
               <div className="flex items-center justify-between text-xs font-semibold text-[#1c1917]">
-                <span>真实大模型模式</span>
+                <span>{t.settingsModeLive}</span>
                 {mode === 'live' && <Check className="h-3.5 w-3.5" />}
               </div>
             </button>
@@ -116,7 +166,7 @@ export function SettingsModal({
               }`}
             >
               <div className="flex items-center justify-between text-xs font-semibold text-[#1c1917]">
-                <span>免 Key 演示模式</span>
+                <span>{t.settingsModeDemo}</span>
                 {mode === 'demo' && <Check className="h-3.5 w-3.5" />}
               </div>
             </button>
@@ -126,7 +176,7 @@ export function SettingsModal({
             <div className="animate-ea-fade-up space-y-3.5 rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow">
               <div>
                 <span className="mb-1.5 block text-[11px] font-medium text-[#78716c]">
-                  常用接口预设
+                  {t.settingsPresetsLabel}
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {LLM_PROVIDER_PRESETS.map((p) => (
@@ -140,7 +190,7 @@ export function SettingsModal({
                       }}
                       className="rounded-full border border-[#e7e0d9] bg-[#faf6f2] px-2.5 py-1 text-[11px] font-medium text-[#44403c] hover:border-[#1c1917] hover:text-[#1c1917] transition-colors cursor-pointer"
                     >
-                      {p.name}
+                      {language === 'en' ? p.nameEn : p.name}
                     </button>
                   ))}
                 </div>
@@ -160,7 +210,9 @@ export function SettingsModal({
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-[#44403c]">模型名称</label>
+                  <label className="mb-1 block text-xs font-medium text-[#44403c]">
+                    {t.settingsModelName}
+                  </label>
                   <input
                     type="text"
                     required
@@ -195,7 +247,7 @@ export function SettingsModal({
               <div className="flex items-center justify-between gap-2 pt-1">
                 <span className="inline-flex items-center gap-1.5 text-[11px] text-[#78716c]">
                   <Lock className="h-3 w-3 text-[#44403c]" />
-                  仅存本机
+                  {t.settingsLocalOnly}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -205,7 +257,7 @@ export function SettingsModal({
                     className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-[#faf6f2] px-3 py-1 text-xs font-medium text-[#1c1917] hover:border-[#1c1917] disabled:opacity-50 cursor-pointer"
                   >
                     {detectingOllama && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    检测 Ollama
+                    {t.settingsDetectOllama}
                   </button>
                   <button
                     type="button"
@@ -214,7 +266,7 @@ export function SettingsModal({
                     className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-[#faf6f2] px-3 py-1 text-xs font-medium text-[#1c1917] hover:border-[#1c1917] disabled:opacity-50 cursor-pointer"
                   >
                     {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    测试连接
+                    {t.settingsTestConn}
                   </button>
                 </div>
               </div>
@@ -239,13 +291,13 @@ export function SettingsModal({
               onClick={onClose}
               className="rounded-full px-4 py-2 text-xs font-medium text-[#6e6760] hover:bg-[#efeae4] cursor-pointer"
             >
-              取消
+              {t.settingsCancel}
             </button>
             <button
               type="submit"
               className="rounded-full bg-[#1c1917] px-5 py-2 text-xs font-medium text-white hover:bg-[#332e2b] cursor-pointer"
             >
-              保存设置
+              {t.settingsSave}
             </button>
           </div>
         </form>

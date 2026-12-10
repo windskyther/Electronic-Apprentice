@@ -267,6 +267,18 @@ export const GeneratedQuestionListSchema = z.object({
 });
 export type GeneratedQuestionList = z.infer<typeof GeneratedQuestionListSchema>;
 
+export const DocumentKeyPointItemSchema = z.object({
+  id: OptionalIdSchema,
+  title: nonEmptyString('核心知识点'),
+  summary: nullishString(''),
+  location: nullishString('文档正文'),
+});
+
+export const DocumentOutlineSchema = z.object({
+  keyPoints: nullishArray(DocumentKeyPointItemSchema),
+});
+export type DocumentOutline = z.infer<typeof DocumentOutlineSchema>;
+
 export const ExamDiagnosisSchema = z.object({
   isCorrect: coerceBoolean(false),
   score: coerceScore(0),

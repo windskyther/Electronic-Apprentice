@@ -19,6 +19,14 @@ function dedupeStrings(items: string[]): string[] {
   return Array.from(new Set(items.filter(Boolean)));
 }
 
+function isCanonicalId(prefix: string, id: string | undefined): id is string {
+  return Boolean(id && new RegExp(`^${prefix}\\d+$`).test(id.trim()));
+}
+
+function isMachineSlug(text: string): boolean {
+  return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/i.test(text.trim());
+}
+
 function nextId(prefix: string, existingIds: string[]): string {
   let max = 0;
   for (const id of existingIds) {
@@ -153,9 +161,13 @@ export function applyExtractionPatch(
 
     if (existingIndex >= 0) {
       const prev = concepts[existingIndex];
+      const nextLabel =
+        isMachineSlug(incoming.label) && !isMachineSlug(prev.label)
+          ? prev.label
+          : incoming.label.trim();
       concepts[existingIndex] = {
         ...prev,
-        label: incoming.label.trim(),
+        label: nextLabel,
         understanding: incoming.understanding.trim(),
         confidence: incoming.confidence,
         status: incoming.status,
@@ -166,10 +178,11 @@ export function applyExtractionPatch(
         updatedAt: now,
       };
       labelToConceptId.set(norm, prev.id);
+      labelToConceptId.set(normalizeLabel(nextLabel), prev.id);
       if (incoming.status === 'flawed') explicitlyFlawedConceptIds.add(prev.id);
     } else {
       const id =
-        incoming.id && !concepts.some((c) => c.id === incoming.id)
+        isCanonicalId('c', incoming.id) && !concepts.some((c) => c.id === incoming.id)
           ? incoming.id
           : nextId('c', concepts.map((c) => c.id));
       concepts.push({
@@ -251,7 +264,7 @@ export function applyExtractionPatch(
       };
     } else {
       const id =
-        incoming.id && !allKnownRuleIds.includes(incoming.id)
+        isCanonicalId('r', incoming.id) && !allKnownRuleIds.includes(incoming.id)
           ? incoming.id
           : nextId('r', [...allKnownRuleIds, ...rules.map((r) => r.id)]);
       allKnownRuleIds.push(id);
@@ -302,7 +315,7 @@ export function applyExtractionPatch(
       if (wasResolved) openGapCount += 1;
     } else if (openGapCount < MAX_OPEN_GAPS) {
       const id =
-        incoming.id && !gaps.some((g) => g.id === incoming.id)
+        isCanonicalId('g', incoming.id) && !gaps.some((g) => g.id === incoming.id)
           ? incoming.id
           : nextId('g', gaps.map((g) => g.id));
       gaps.push({

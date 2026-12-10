@@ -35,8 +35,11 @@ export interface StudySession {
   updatedAt: number;
 }
 
+export type AppLanguage = 'zh' | 'en';
+
 export interface AppSettings {
   id: 'default';
+  language: AppLanguage;
   mode: 'demo' | 'live';
   baseUrl: string;
   apiKey: string;
@@ -46,6 +49,7 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   id: 'default',
+  language: 'zh',
   mode: 'live',
   baseUrl: 'https://api.deepseek.com/v1',
   apiKey: '',

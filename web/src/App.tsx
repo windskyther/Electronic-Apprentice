@@ -36,6 +36,7 @@ import {
   subscribeMiniWindowClosed,
   toggleDesktopMiniWindow,
 } from './platform/desktop.js';
+import { useI18n } from './i18n/index.js';
 import { PRESET_SCENARIOS } from './presets/index.js';
 import { useAppStore } from './store/useAppStore.js';
 
@@ -69,6 +70,7 @@ export default function App() {
     isTeaching,
     isExamining,
     isGeneratingQuestions,
+    isExtractingOutline,
     errorBanner,
     highlightedMessageId,
     highlightedNodeId,
@@ -86,6 +88,7 @@ export default function App() {
     createFreeTalkSession,
     createCustomSession,
     attachDocumentsToSession,
+    extractOutlinesForSession,
     removeDocument,
     deleteSession,
     resetSessionsByIds,
@@ -121,6 +124,12 @@ export default function App() {
   const [miniMode, setMiniMode] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isDesktop = isTauriRuntime();
+  const { lang, t } = useI18n();
+
+  useEffect(() => {
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+    document.title = t.appTitle;
+  }, [lang, t.appTitle]);
 
   useEffect(() => {
     void init();
@@ -252,7 +261,7 @@ export default function App() {
       const opened = await toggleDesktopMiniWindow(activeSession?.id);
       setMiniMode(opened);
     } catch (err) {
-      setImportStatus(`伴学小窗切换失败：${err instanceof Error ? err.message : String(err)}`);
+      setImportStatus(t.miniToggleFailedToast(err instanceof Error ? err.message : String(err)));
       setTimeout(() => setImportStatus(null), 4000);
     }
   };
@@ -267,6 +276,8 @@ export default function App() {
     a.download = `student-${activeSession.brain.apprenticeName}-${Date.now()}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    setImportStatus(t.exportedToast);
+    setTimeout(() => setImportStatus(null), 2600);
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -276,10 +287,10 @@ export default function App() {
     try {
       const text = await file.text();
       const imported = await importSessionJson(text);
-      setImportStatus(`已导入学生档案「${imported.title}」`);
+      setImportStatus(t.importedToast(imported.title));
       setTimeout(() => setImportStatus(null), 3500);
     } catch (err) {
-      setImportStatus(`导入失败：${err instanceof Error ? err.message : 'JSON 格式无效'}`);
+      setImportStatus(t.importFailedToast(err instanceof Error ? err.message : 'Invalid JSON'));
       setTimeout(() => setImportStatus(null), 4500);
     }
   };
@@ -287,7 +298,7 @@ export default function App() {
   if (!initialized) {
     return (
       <div className="flex h-full items-center justify-center bg-[#faf6f2] text-xs text-[#78716c]">
-        加载中…
+        …
       </div>
     );
   }
@@ -305,7 +316,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('chat')}
-            title="Electronic Apprentice · 电子学生"
+            title={t.appTitle}
             className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 hover:bg-[#e8e1da] active:scale-95 cursor-pointer"
           >
             <ApprenticeMark emotion={currentEmotion} stage={knowledgeStage} size={30} />
@@ -314,7 +325,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setSidebarOpen((v) => !v)}
-            title="展开/收起课题列表"
+            title={t.railTopics}
             className={`flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 active:scale-95 cursor-pointer ${
               sidebarOpen
                 ? 'bg-[#1c1917] text-white'
@@ -327,7 +338,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setNewModalOpen(true)}
-            title="新建学习课题 / 学科副本"
+            title={t.railNewTopic}
             className="flex h-9 w-9 items-center justify-center rounded-xl text-[#57534e] transition-all duration-200 hover:bg-[#e8e1da] hover:text-[#1c1917] active:scale-95 cursor-pointer"
           >
             <SquarePen className="h-[18px] w-[18px]" strokeWidth={1.75} />
@@ -340,7 +351,7 @@ export default function App() {
             type="button"
             disabled={!activeSession}
             onClick={() => setActiveTab('chat')}
-            title="课堂教学"
+            title={t.railChat}
             className={`flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer ${
               activeSession && activeTab === 'chat'
                 ? 'bg-white text-[#1c1917] copilot-card-shadow'
@@ -354,7 +365,7 @@ export default function App() {
             type="button"
             disabled={!activeSession}
             onClick={() => setActiveTab('exam')}
-            title="闭卷考场与错因溯源"
+            title={t.railExam}
             className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer ${
               activeSession && activeTab === 'exam'
                 ? 'bg-white text-[#1c1917] copilot-card-shadow'
@@ -374,7 +385,7 @@ export default function App() {
             type="button"
             disabled={!activeSession}
             onClick={toggleBrainPanel}
-            title="展开/隐藏显式脑图谱"
+            title={t.railBrain}
             className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer ${
               effectiveBrainOpen
                 ? 'bg-white text-[#1c1917] copilot-card-shadow'
@@ -391,7 +402,7 @@ export default function App() {
             type="button"
             disabled={sessions.length === 0}
             onClick={() => setResetModalOpen(true)}
-            title="清空学生大脑"
+            title={t.railReset}
             className="flex h-9 w-9 items-center justify-center rounded-xl text-[#6e6760] transition-all duration-200 hover:bg-[#e8e1da] hover:text-[#1c1917] active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
           >
             <RotateCcw className="h-[17px] w-[17px]" strokeWidth={1.75} />
@@ -401,7 +412,7 @@ export default function App() {
             type="button"
             disabled={!activeSession}
             onClick={handleExport}
-            title="导出学生档案 (.json)"
+            title={t.railExport}
             className="flex h-9 w-9 items-center justify-center rounded-xl text-[#6e6760] transition-all duration-200 hover:bg-[#e8e1da] hover:text-[#1c1917] active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
           >
             <Download className="h-[17px] w-[17px]" strokeWidth={1.75} />
@@ -410,7 +421,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            title="导入学生档案 (.json)"
+            title={t.railImport}
             className="flex h-9 w-9 items-center justify-center rounded-xl text-[#6e6760] transition-all duration-200 hover:bg-[#e8e1da] hover:text-[#1c1917] active:scale-95 cursor-pointer"
           >
             <Upload className="h-[17px] w-[17px]" strokeWidth={1.75} />
@@ -431,7 +442,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleTogglePin()}
-                title={pinned ? '取消置顶' : '窗口置顶'}
+                title={pinned ? t.railUnpin : t.railPin}
                 className={`flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 active:scale-95 cursor-pointer ${
                   pinned
                     ? 'bg-[#1c1917] text-white'
@@ -444,7 +455,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleToggleMiniMode()}
-                title={miniMode ? '关闭半透明伴学小窗' : '打开半透明伴学小窗'}
+                title={miniMode ? t.railMiniClose : t.railMiniOpen}
                 className={`flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 active:scale-95 cursor-pointer ${
                   miniMode
                     ? 'bg-[#1c1917] text-white'
@@ -465,7 +476,11 @@ export default function App() {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            title={`模型设置（当前：${settings.mode === 'demo' ? '演示模式' : settings.model || '已配置模型'}）`}
+            title={t.railSettings(
+              settings.mode === 'demo'
+                ? t.demoModeShort
+                : settings.model || t.configuredModelFallback
+            )}
             className="relative flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all duration-200 hover:bg-[#332e2b] active:scale-95 cursor-pointer"
           >
             <Settings className="h-4 w-4" />
@@ -493,28 +508,28 @@ export default function App() {
           }`}
         >
           <div className="flex items-center justify-between border-b border-[#e7e0d9] px-4 py-3.5">
-            <span className="text-xs font-semibold text-[#1c1917]">学习课题</span>
+            <span className="text-xs font-semibold text-[#1c1917]">{t.sidebarTitle}</span>
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => void createFreeTalkSession()}
                 className="text-xs font-medium text-[#6e6760] transition-colors hover:text-[#1c1917] cursor-pointer"
               >
-                + 漫谈
+                {t.sidebarNewFreeTalk}
               </button>
               <button
                 type="button"
                 onClick={() => setNewModalOpen(true)}
                 className="text-xs font-medium text-[#6e6760] transition-colors hover:text-[#1c1917] cursor-pointer"
               >
-                + 课题
+                {t.sidebarNewTopic}
               </button>
             </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-2 space-y-1">
             {sessions.length === 0 ? (
-              <div className="px-3 py-8 text-center text-xs text-[#9b938b]">暂无课题</div>
+              <div className="px-3 py-8 text-center text-xs text-[#9b938b]">{t.sidebarEmpty}</div>
             ) : (
               sessions.map((s) => {
                 const active = s.id === activeSession?.id;
@@ -534,12 +549,12 @@ export default function App() {
                         <span className="truncate text-xs font-medium">{s.title}</span>
                         {isFreeTalk && (
                           <span className="shrink-0 rounded bg-[#ece6df] px-1 py-0.5 text-[9px] font-medium text-[#6e6760]">
-                            漫谈
+                            {t.freeTalkBadge}
                           </span>
                         )}
                       </div>
                       <div className="mt-0.5 font-mono text-[10px] text-[#9b938b]">
-                        概念 {s.brain.concepts.length} · 掌握 {s.brain.masteryScore}%
+                        {t.sidebarStats(s.brain.concepts.length, s.brain.masteryScore)}
                       </div>
                     </div>
                     <button
@@ -548,7 +563,7 @@ export default function App() {
                         e.stopPropagation();
                         void deleteSession(s.id);
                       }}
-                      title="删除课题"
+                      title={t.deleteTopic}
                       className="rounded p-1 text-[#9b938b] opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -579,22 +594,22 @@ export default function App() {
                 {activeSessionDocuments.map((doc) => (
                   <span
                     key={doc.id}
-                    title={
-                      doc.scannedPagesWarning ||
-                      `已挂载为考官参考底稿（${activeSession.brain.apprenticeName}不可见，${doc.chunks.length} 个切片）`
-                    }
+                    title={doc.scannedPagesWarning || doc.fileName}
                     className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1 text-[11px] font-medium text-[#57534e] copilot-card-shadow"
                   >
                     <FileText className="h-3 w-3 shrink-0 text-[#78716c]" />
-                    <span className="text-[#9b938b]">考官底稿</span>
+                    <span className="text-[#9b938b]">{t.examinerRefBadge}</span>
                     <span className="max-w-[160px] truncate text-[#1c1917]">{doc.fileName}</span>
                     {doc.pageCount && (
-                      <span className="font-mono text-[10px] text-[#9b938b]">{doc.pageCount}页</span>
+                      <span className="font-mono text-[10px] text-[#9b938b]">
+                        {doc.pageCount}
+                        {t.pageUnit}
+                      </span>
                     )}
                     <button
                       type="button"
                       onClick={() => void removeDocument(doc.id)}
-                      title="移除参考底稿"
+                      title={t.removeRefDoc}
                       className="rounded-full p-0.5 text-[#9b938b] hover:bg-[#f3eeea] hover:text-[#1c1917] cursor-pointer"
                     >
                       <X className="h-3 w-3" />
@@ -633,7 +648,7 @@ export default function App() {
               <ApprenticeMark emotion="curious" stage="blank" size={56} />
             </div>
             <h2 className="mb-7 text-center text-2xl font-semibold tracking-tight text-[#1c1917]">
-              想聊点什么？
+              {t.landingHeading}
             </h2>
 
             <form
@@ -658,19 +673,19 @@ export default function App() {
                     void createFreeTalkSession({ initialMessage: text });
                   }
                 }}
-                placeholder="随口讲讲刚弄懂的概念，直接开聊…"
+                placeholder={t.landingPlaceholder}
                 rows={2}
                 disabled={isTeaching}
                 className="w-full resize-none bg-transparent px-1 text-[15px] leading-relaxed text-[#1c1917] placeholder:text-[#9b938b] focus:outline-none disabled:opacity-60"
               />
               <div className="mt-2.5 flex items-center justify-between gap-2">
                 <span className="rounded-full bg-[#f3eeea] px-2.5 py-1 text-[11px] font-medium text-[#57534e]">
-                  自由漫谈
+                  {t.landingModeBadge}
                 </span>
                 <button
                   type="submit"
                   disabled={!landingDraft.trim() || isTeaching}
-                  title="开始漫谈（Enter）"
+                  title={t.landingSendTitle}
                   className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all duration-200 hover:bg-[#332e2b] active:scale-90 disabled:cursor-not-allowed disabled:bg-[#e7e0d9] disabled:text-[#a8a29e] cursor-pointer"
                 >
                   {isTeaching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
@@ -685,7 +700,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-4 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:border-[#cfc6bd] hover:text-[#1c1917] active:scale-[0.97] cursor-pointer"
               >
                 <SquarePen className="h-3.5 w-3.5" />
-                新建精讲课题
+                {t.landingNewStructured}
               </button>
               <button
                 type="button"
@@ -693,7 +708,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-4 py-2 text-xs font-medium text-[#3f3a36] copilot-card-shadow transition-all duration-200 hover:border-[#cfc6bd] hover:text-[#1c1917] active:scale-[0.97] cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5" />
-                导入档案
+                {t.landingImport}
               </button>
             </div>
           </div>
@@ -722,10 +737,13 @@ export default function App() {
                 onSend={(text) => void sendTeaching(text)}
                 onAttachDocuments={async (drafts) => {
                   await attachDocumentsToSession(activeSession.id, drafts);
-                  setImportStatus(
-                    `已挂载为考官参考底稿（${activeSession.brain.apprenticeName}不可见，考场出题与判卷时自动对照）`
-                  );
-                  setTimeout(() => setImportStatus(null), 3600);
+                  const warnings = drafts
+                    .map((d) => d.scannedPagesWarning)
+                    .filter((w): w is string => Boolean(w));
+                  const warnSuffix =
+                    warnings.length > 0 ? t.docWarnNote(warnings.join('；')) : '';
+                  setImportStatus(t.docMountedToast(warnSuffix));
+                  setTimeout(() => setImportStatus(null), 4000);
                 }}
                 onClearHighlight={clearHighlightedMessage}
                 onGoToExam={() => setActiveTab('exam')}
@@ -735,6 +753,7 @@ export default function App() {
             ) : (
               <ExamPanel
                 apprenticeName={activeSession.brain.apprenticeName}
+                brain={activeSession.brain}
                 questions={activeSession.questions}
                 selectedQuestionId={selectedQuestionId}
                 examHistory={activeSession.examHistory}
@@ -763,8 +782,8 @@ export default function App() {
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="拖动调整脑图谱宽度"
-          title="拖动调整宽度（双击恢复默认）"
+          aria-label={t.resizeDividerTitle}
+          title={t.resizeDividerTitle}
           onPointerDown={handleBrainResizeStart}
           onDoubleClick={handleBrainResizeReset}
           className="group relative z-20 -mx-1.5 flex w-3 shrink-0 cursor-col-resize select-none items-center justify-center"
@@ -815,6 +834,8 @@ export default function App() {
               />
               <BrainGraph
                 brain={activeSession.brain}
+                documents={activeSessionDocuments}
+                isExtractingOutline={isExtractingOutline}
                 blamedRuleIds={activeBlamedRuleIds}
                 blamedConceptIds={activeBlamedConceptIds}
                 highlightedNodeId={highlightedNodeId}
@@ -823,8 +844,14 @@ export default function App() {
                 onTraceMessage={(msgId) => focusMessage(msgId)}
                 onPickGapToAnswer={(gapQ) => {
                   setActiveTab('chat');
-                  setDraftTeachingText(`关于「${gapQ}」：`);
+                  setDraftTeachingText(t.chatQuickAnswerPrefix(gapQ));
                 }}
+                onPickKeyPointToTeach={(title) => {
+                  setActiveTab('chat');
+                  setDraftTeachingText(t.teachKeyPointPrefix(title));
+                }}
+                onExtractOutlines={() => void extractOutlinesForSession(activeSession.id)}
+                onFocusNode={(nodeId) => focusGraphNode(nodeId)}
               />
             </>
           )}

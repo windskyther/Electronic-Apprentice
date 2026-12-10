@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, Check, ChevronDown, Loader2, X } from 'lucide-react';
+import { useI18n } from '../../i18n/index.js';
 import {
   closeDesktopMiniWindow,
   getInitialSessionParam,
@@ -29,6 +30,7 @@ export function MiniCompanionApp() {
 
   const [draft, setDraft] = useState('');
   const [topicMenuOpen, setTopicMenuOpen] = useState(false);
+  const { t } = useI18n();
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -146,7 +148,7 @@ export function MiniCompanionApp() {
                 size={22}
               />
               <span className="truncate text-[13px] font-semibold tracking-tight text-[#1c1917]">
-                {activeSession ? activeSession.title : '自由漫谈'}
+                {activeSession ? activeSession.title : t.miniFreeTalkTitle}
               </span>
               {sessions.length > 0 && (
                 <ChevronDown
@@ -187,7 +189,7 @@ export function MiniCompanionApp() {
           <button
             type="button"
             onClick={() => void closeDesktopMiniWindow()}
-            title="关闭伴学窗"
+            title={t.miniCloseTitle}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#6e6760] transition-colors hover:bg-[#1c1917]/[0.08] hover:text-[#1c1917] active:scale-95 cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />
@@ -224,8 +226,8 @@ export function MiniCompanionApp() {
               </div>
               <p className="mt-3 text-xs font-medium text-[#57534e]">
                 {activeSession
-                  ? `跟「${activeSession.brain.apprenticeName}」聊点什么…`
-                  : '随口聊点什么，直接开始…'}
+                  ? t.miniEmptyActive(activeSession.brain.apprenticeName)
+                  : t.miniEmptyDefault}
               </p>
             </div>
           ) : (
@@ -278,7 +280,7 @@ export function MiniCompanionApp() {
                   void handleSubmit();
                 }
               }}
-              placeholder="输入对话…"
+              placeholder={t.miniInputPlaceholder}
               rows={1}
               disabled={isTeaching}
               className="max-h-24 flex-1 resize-none bg-transparent py-0.5 text-[13.5px] leading-relaxed text-[#1c1917] placeholder:text-[#8c847c] focus:outline-none disabled:opacity-60"
@@ -286,7 +288,7 @@ export function MiniCompanionApp() {
             <button
               type="submit"
               disabled={!draft.trim() || isTeaching}
-              title="发送（Enter）"
+              title={t.miniSendTitle}
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all duration-150 hover:bg-[#332e2b] active:scale-90 disabled:cursor-not-allowed disabled:bg-[#1c1917]/15 disabled:text-[#8c847c] cursor-pointer"
             >
               {isTeaching ? (

@@ -35,6 +35,7 @@ interface AppState {
   isTeaching: boolean;
   isExamining: boolean;
   isGeneratingQuestions: boolean;
+  isExtractingOutline: boolean;
   errorBanner: string | null;
 
   // Cross-panel highlight & traceback states
@@ -69,6 +70,7 @@ interface AppState {
     sessionId: string,
     drafts: ParsedDocumentDraft[]
   ) => Promise<ReferenceDocument[]>;
+  extractOutlinesForSession: (sessionId: string) => Promise<void>;
   removeDocument: (documentId: string) => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
   resetActiveSession: () => Promise<void>;
@@ -139,6 +141,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isTeaching: false,
   isExamining: false,
   isGeneratingQuestions: false,
+  isExtractingOutline: false,
   errorBanner: null,
 
   highlightedMessageId: null,
@@ -150,7 +153,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   init: async (preferredSessionId) => {
     if (get().initialized) return;
-    const savedSettings = (await db.settings.get('default')) ?? DEFAULT_SETTINGS;
+    const rawSavedSettings = await db.settings.get('default');
+    const savedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...rawSavedSettings, id: 'default' };
     const [rawSessions, savedDocs] = await Promise.all([
       db.sessions.orderBy('updatedAt').reverse().toArray(),
       db.documents.orderBy('createdAt').reverse().toArray(),
@@ -197,7 +201,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   syncFromStorage: async () => {
     if (get().isTeaching || get().isExamining || get().isGeneratingQuestions) return;
-    const savedSettings = (await db.settings.get('default')) ?? DEFAULT_SETTINGS;
+    const rawSavedSettings = await db.settings.get('default');
+    const savedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...rawSavedSettings, id: 'default' };
     const [sessions, savedDocs] = await Promise.all([
       db.sessions.orderBy('updatedAt').reverse().toArray(),
       db.documents.orderBy('createdAt').reverse().toArray(),
@@ -392,6 +397,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeBlamedConceptIds: [],
     }));
     void broadcastCrossWindowSync();
+    if (attachedDocs.length > 0) {
+      void get().extractOutlinesForSession(session.id);
+    }
     return session;
   },
 
@@ -407,7 +415,45 @@ export const useAppStore = create<AppState>((set, get) => ({
       errorBanner: null,
     }));
     void broadcastCrossWindowSync();
+    void get().extractOutlinesForSession(sessionId);
     return docs;
+  },
+
+  extractOutlinesForSession: async (sessionId) => {
+    const session = get().sessions.find((s) => s.id === sessionId);
+    const pendingDocs = get().documents.filter(
+      (d) => d.sessionId === sessionId && (!d.outline || d.outline.length === 0)
+    );
+    if (!session || pendingDocs.length === 0 || get().isExtractingOutline) return;
+
+    set({ isExtractingOutline: true });
+    try {
+      const engine = new ApprenticeEngine(buildClient(get().settings));
+      const results = await Promise.allSettled(
+        pendingDocs.map(async (doc) => ({
+          doc,
+          outline: await engine.extractDocumentOutline(session.title, doc),
+        }))
+      );
+
+      const updatedDocs: ReferenceDocument[] = [];
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value.outline.length > 0) {
+          updatedDocs.push({ ...r.value.doc, outline: r.value.outline });
+        }
+      }
+
+      if (updatedDocs.length > 0) {
+        await db.documents.bulkPut(updatedDocs);
+        const updatedMap = new Map(updatedDocs.map((d) => [d.id, d]));
+        set((state) => ({
+          documents: state.documents.map((d) => updatedMap.get(d.id) ?? d),
+        }));
+        void broadcastCrossWindowSync();
+      }
+    } finally {
+      set({ isExtractingOutline: false });
+    }
   },
 
   removeDocument: async (documentId) => {
@@ -732,7 +778,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         pingSchema,
         { maxRetries: 1 }
       );
-      return { ok: true, message: `连接成功！模型 ${model} 可正常输出结构化 JSON。` };
+      const isEn = get().settings.language === 'en';
+      return {
+        ok: true,
+        message: isEn
+          ? `Connected! Model "${model}" returned valid structured JSON.`
+          : `连接成功！模型 ${model} 可正常输出结构化 JSON。`,
+      };
     } catch (err) {
       return {
         ok: false,

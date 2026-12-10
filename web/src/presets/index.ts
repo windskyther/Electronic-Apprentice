@@ -362,6 +362,7 @@ export const PRESET_SCENARIOS: PresetScenario[] = [
 export interface ProviderPreset {
   id: string;
   name: string;
+  nameEn: string;
   baseUrl: string;
   defaultModel: string;
   placeholderKey: string;
@@ -372,6 +373,7 @@ export const LLM_PROVIDER_PRESETS: ProviderPreset[] = [
   {
     id: 'deepseek',
     name: 'DeepSeek',
+    nameEn: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
     placeholderKey: 'sk-...',
@@ -380,6 +382,7 @@ export const LLM_PROVIDER_PRESETS: ProviderPreset[] = [
   {
     id: 'qwen',
     name: '通义千问 (DashScope)',
+    nameEn: 'Qwen (DashScope)',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     defaultModel: 'qwen-plus',
     placeholderKey: 'sk-...',
@@ -388,6 +391,7 @@ export const LLM_PROVIDER_PRESETS: ProviderPreset[] = [
   {
     id: 'zhipu',
     name: '智谱 GLM',
+    nameEn: 'Zhipu GLM',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     defaultModel: 'glm-4-flash',
     placeholderKey: '你的智谱 API Key',
@@ -396,6 +400,7 @@ export const LLM_PROVIDER_PRESETS: ProviderPreset[] = [
   {
     id: 'openai',
     name: 'OpenAI',
+    nameEn: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
     placeholderKey: 'sk-...',
@@ -404,6 +409,7 @@ export const LLM_PROVIDER_PRESETS: ProviderPreset[] = [
   {
     id: 'ollama',
     name: '本地 Ollama（离线零成本）',
+    nameEn: 'Local Ollama (Offline)',
     baseUrl: 'http://localhost:11434/v1',
     defaultModel: 'qwen2.5:7b',
     placeholderKey: 'ollama',

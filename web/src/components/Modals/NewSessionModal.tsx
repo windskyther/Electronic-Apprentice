@@ -6,6 +6,7 @@ import {
   parseUploadedFile,
   stripDocumentExtension,
 } from '../../core/documents/parser.js';
+import { useI18n } from '../../i18n/index.js';
 import { PRESET_SCENARIOS, STUDENT_LEVEL_OPTIONS } from '../../presets/index.js';
 
 interface NewSessionModalProps {
@@ -41,6 +42,7 @@ export function NewSessionModal({
   const [fileError, setFileError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const docInputRef = useRef<HTMLInputElement | null>(null);
+  const { t } = useI18n();
 
   if (!open) return null;
 
@@ -107,7 +109,7 @@ export function NewSessionModal({
         className="animate-ea-modal w-full max-w-2xl overflow-hidden rounded-3xl border border-[#e7e0d9] bg-[#faf6f2] shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-[#e7e0d9] bg-white px-6 py-4">
-          <h3 className="text-base font-semibold text-[#1c1917]">新建课题</h3>
+          <h3 className="text-base font-semibold text-[#1c1917]">{t.newModalTitle}</h3>
           <button
             type="button"
             onClick={onClose}
@@ -127,7 +129,7 @@ export function NewSessionModal({
                 : 'border border-[#e7e0d9] bg-white text-[#57534e] hover:text-[#1c1917]'
             }`}
           >
-            自由漫谈
+            {t.newTabFreeTalk}
           </button>
           <button
             type="button"
@@ -138,7 +140,7 @@ export function NewSessionModal({
                 : 'border border-[#e7e0d9] bg-white text-[#57534e] hover:text-[#1c1917]'
             }`}
           >
-            教材 / 笔记精讲
+            {t.newTabCustom}
           </button>
           <button
             type="button"
@@ -149,7 +151,7 @@ export function NewSessionModal({
                 : 'border border-[#e7e0d9] bg-white text-[#57534e] hover:text-[#1c1917]'
             }`}
           >
-            内置学科副本（3 个）
+            {t.newTabPresets}
           </button>
         </div>
 
@@ -157,10 +159,13 @@ export function NewSessionModal({
           {/* 3-tier Student Knowledge Level selector (structured modes only) */}
           {tab !== 'freetalk' && (
             <div>
-              <span className="mb-2 block text-xs font-medium text-[#44403c]">学生知识水平</span>
+              <span className="mb-2 block text-xs font-medium text-[#44403c]">
+                {t.newStudentLevelLabel}
+              </span>
               <div className="grid grid-cols-3 gap-2.5">
                 {STUDENT_LEVEL_OPTIONS.map((opt) => {
                   const active = studentLevel === opt.level;
+                  const loc = t.levelOptions[opt.level];
                   return (
                     <button
                       key={opt.level}
@@ -172,8 +177,8 @@ export function NewSessionModal({
                           : 'border-[#e7e0d9] bg-white/60 hover:bg-white'
                       }`}
                     >
-                      <div className="text-xs font-semibold text-[#1c1917]">{opt.label}</div>
-                      <div className="mt-0.5 text-[11px] text-[#78716c]">{opt.tag}</div>
+                      <div className="text-xs font-semibold text-[#1c1917]">{loc.label}</div>
+                      <div className="mt-0.5 text-[11px] text-[#78716c]">{loc.tag}</div>
                     </button>
                   );
                 })}
@@ -186,7 +191,7 @@ export function NewSessionModal({
               <form onSubmit={handleFreeTalkSubmit} className="space-y-4">
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-[#44403c]">
-                    学生昵称
+                    {t.newStudentNameLabel}
                   </label>
                   <input
                     type="text"
@@ -203,13 +208,13 @@ export function NewSessionModal({
                     onClick={onClose}
                     className="rounded-full px-4 py-2 text-xs font-medium text-[#6e6760] hover:bg-[#efeae4] cursor-pointer"
                   >
-                    取消
+                    {t.settingsCancel}
                   </button>
                   <button
                     type="submit"
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#1c1917] px-5 py-2 text-xs font-medium text-white hover:bg-[#332e2b] cursor-pointer"
                   >
-                    开始漫谈
+                    {t.newStartFreeTalk}
                   </button>
                 </div>
               </form>
@@ -237,7 +242,9 @@ export function NewSessionModal({
                       </p>
                     </div>
                     <div className="mt-4 flex items-center justify-between border-t border-[#f0eae4] pt-2.5 text-[11px] font-medium text-[#1c1917]">
-                      <span className="text-[#78716c]">{preset.questions.length} 道辨析题</span>
+                      <span className="text-[#78716c]">
+                        {t.newPresetQuestions(preset.questions.length)}
+                      </span>
                       <ArrowUpRight className="h-3.5 w-3.5 text-[#9b938b] group-hover:text-[#1c1917]" />
                     </div>
                   </button>
@@ -248,20 +255,20 @@ export function NewSessionModal({
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="sm:col-span-2">
                     <label className="mb-1.5 block text-xs font-medium text-[#44403c]">
-                      课题名称 *
+                      {t.newSubjectLabel}
                     </label>
                     <input
                       type="text"
                       required
                       value={subject}
                       onChange={(e) => setSubject(e.target.value)}
-                      placeholder="例如：概率论 · 贝叶斯定理 / 操作系统 · 死锁"
+                      placeholder={t.newSubjectPlaceholder}
                       className="w-full rounded-xl border border-[#e7e0d9] bg-white px-3.5 py-2.5 text-sm text-[#1c1917] placeholder:text-[#a8a29e] focus:border-[#1c1917] focus:outline-none"
                     />
                   </div>
                   <div>
                     <label className="mb-1.5 block text-xs font-medium text-[#44403c]">
-                      学生昵称
+                      {t.newStudentNameLabel}
                     </label>
                     <input
                       type="text"
@@ -276,7 +283,7 @@ export function NewSessionModal({
                 <div>
                   <div className="mb-1.5 flex items-center justify-between gap-2">
                     <label className="text-xs font-medium text-[#44403c]">
-                      导入 PDF / Word 文档或粘贴笔记（仅考官可见）
+                      {t.newNotesLabel}
                     </label>
                     <button
                       type="button"
@@ -289,7 +296,7 @@ export function NewSessionModal({
                       ) : (
                         <Upload className="h-3 w-3" />
                       )}
-                      {isParsingFiles ? '解析中…' : '上传 PDF / Word'}
+                      {isParsingFiles ? t.newParsingBtn : t.newUploadBtn}
                     </button>
                     <input
                       ref={docInputRef}
@@ -309,13 +316,15 @@ export function NewSessionModal({
                       {uploadedDocs.map((doc) => (
                         <span
                           key={doc.id}
-                          title={doc.scannedPagesWarning || `${doc.totalChars} 字 · ${doc.chunks.length} 个切片`}
+                          title={doc.scannedPagesWarning || `${doc.totalChars} · ${doc.chunks.length}`}
                           className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#e7e0d9] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1c1917]"
                         >
                           <FileText className="h-3 w-3 shrink-0 text-[#6e6760]" />
                           <span className="max-w-[180px] truncate">{doc.fileName}</span>
                           <span className="font-mono text-[10px] text-[#9b938b]">
-                            {doc.pageCount ? `${doc.pageCount}页` : `${doc.chunks.length}段`}
+                            {doc.pageCount
+                              ? `${doc.pageCount}${t.pageUnit}`
+                              : `${doc.chunks.length}${t.chunkUnit}`}
                           </span>
                           {doc.scannedPagesWarning && (
                             <span
@@ -364,7 +373,7 @@ export function NewSessionModal({
                       rows={3}
                       value={studyNotes}
                       onChange={(e) => setStudyNotes(e.target.value)}
-                      placeholder="拖入 .pdf / .docx 文档，或直接粘贴笔记与错题解析"
+                      placeholder={t.newNotesPlaceholder}
                       className="w-full resize-none rounded-xl border border-[#e7e0d9] bg-white px-3.5 py-2.5 text-sm text-[#1c1917] placeholder:text-[#a8a29e] focus:border-[#1c1917] focus:outline-none"
                     />
                   </div>
@@ -376,7 +385,7 @@ export function NewSessionModal({
                     onClick={onClose}
                     className="rounded-full px-4 py-2 text-xs font-medium text-[#6e6760] hover:bg-[#efeae4] cursor-pointer"
                   >
-                    取消
+                    {t.settingsCancel}
                   </button>
                   <button
                     type="submit"
@@ -384,7 +393,7 @@ export function NewSessionModal({
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#1c1917] px-5 py-2 text-xs font-medium text-white hover:bg-[#332e2b] disabled:opacity-50 cursor-pointer"
                   >
                     {isGenerating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    {isGenerating ? '初始化课题中…' : '创建课题'}
+                    {isGenerating ? t.newCreatingBtn : t.newCreateBtn}
                   </button>
                 </div>
               </form>
