@@ -96,12 +96,14 @@ async function parsePdfFile(file: File): Promise<ParsedDocumentDraft> {
   const totalPages = pdf.numPages;
   const pagesToRead = Math.min(totalPages, MAX_PDF_PAGES);
   const sections: RawDocumentSection[] = [];
+  const pageTexts: Array<{ page: number; text: string }> = [];
   let lowTextPages = 0;
 
   for (let p = 1; p <= pagesToRead; p += 1) {
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
     const pageText = reconstructPageText(content.items as PdfTextItemLike[]);
+    pageTexts.push({ page: p, text: pageText });
     if (pageText.replace(/\s+/g, '').length < 20) {
       lowTextPages += 1;
     }
@@ -139,8 +141,41 @@ async function parsePdfFile(file: File): Promise<ParsedDocumentDraft> {
     totalChars,
     scannedPagesWarning: warnings.length > 0 ? warnings.join('；') : undefined,
     chunks,
+    pageTexts,
     createdAt: Date.now(),
   };
+}
+
+export interface ParsedDocumentWithBinary {
+  draft: ParsedDocumentDraft;
+  binaryBlob?: {
+    blob: Blob;
+    mimeType: string;
+    size: number;
+  };
+}
+
+/**
+ * Parses uploaded files locally AND retains the raw PDF Blob so the interactive Reader
+ * can render authentic PDF pages on Canvas across browser refreshes.
+ */
+export async function parseUploadedFileWithBinary(
+  file: File
+): Promise<ParsedDocumentWithBinary> {
+  const draft = await parseUploadedFile(file);
+  if (draft.fileType === 'pdf') {
+    const buffer = await file.arrayBuffer();
+    const blob = new Blob([buffer], { type: file.type || 'application/pdf' });
+    return {
+      draft,
+      binaryBlob: {
+        blob,
+        mimeType: blob.type,
+        size: blob.size,
+      },
+    };
+  }
+  return { draft };
 }
 
 /**

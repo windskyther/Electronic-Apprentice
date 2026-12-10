@@ -1,0 +1,636 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUp,
+  ArrowUpRight,
+  BookOpen,
+  Brain,
+  Eye,
+  FileText,
+  FolderKanban,
+  Loader2,
+  Paperclip,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import {
+  isCardDue,
+  type Course,
+  type HomeChatMessage,
+  type HomeRouteActionBadge,
+  type ReviewCard,
+  type ReviewQuality,
+} from '@core/index.js';
+import {
+  ACCEPTED_DOCUMENT_EXTENSIONS,
+  parseUploadedFileWithBinary,
+  type ParsedDocumentWithBinary,
+} from '../../core/documents/parser.js';
+import { useI18n } from '../../i18n/index.js';
+import { GeFeraWordmark } from '../Brand/GeFeraWordmark.js';
+import { RichStudyText } from '../RichText/RichStudyText.js';
+
+interface HomeChatProps {
+  messages: HomeChatMessage[];
+  courses: Course[];
+  reviewCards: ReviewCard[];
+  dismissedReviewIds: string[];
+  isRouting: boolean;
+  onSend: (text: string, files: ParsedDocumentWithBinary[]) => Promise<void>;
+  onClearMessages: () => Promise<void>;
+  onTriggerAction: (action: HomeRouteActionBadge) => void;
+  onOpenCitation: (citation: NonNullable<HomeChatMessage['citations']>[number]) => void;
+  onGradeReviewCard: (cardId: string, quality: ReviewQuality) => Promise<void>;
+  onDismissReviewCard: (cardId: string) => void;
+  onReviewWithApprentice: (courseId: string, prompt: string) => void;
+}
+
+const ACTION_ICON = {
+  course: FolderKanban,
+  reader: BookOpen,
+  apprentice: Brain,
+};
+
+function stripMathMarkers(raw: string): string {
+  return raw
+    .replace(/\$\$([^$]+)\$\$/g, '$1')
+    .replace(/\$([^$]+)\$/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\\[a-zA-Z]+/g, '')
+    .replace(/[{}]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function HomeChat({
+  messages,
+  courses,
+  reviewCards,
+  dismissedReviewIds,
+  isRouting,
+  onSend,
+  onClearMessages,
+  onTriggerAction,
+  onOpenCitation,
+  onGradeReviewCard,
+  onDismissReviewCard,
+  onReviewWithApprentice,
+}: HomeChatProps) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState('');
+  const [stagedFiles, setStagedFiles] = useState<ParsedDocumentWithBinary[]>([]);
+  const [isParsing, setIsParsing] = useState(false);
+  const [fileErr, setFileErr] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [activeReviewId, setActiveReviewId] = useState<string | null>(null);
+  const [isClosingDrawer, setIsClosingDrawer] = useState(false);
+  const [answerRevealed, setAnswerRevealed] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const closeDrawerTimerRef = useRef<number | null>(null);
+
+  const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
+  const dueCards = useMemo(() => {
+    const now = Date.now();
+    const dismissedSet = new Set(dismissedReviewIds);
+    return reviewCards.filter((c) => isCardDue(c, now) && !dismissedSet.has(c.id));
+  }, [reviewCards, dismissedReviewIds]);
+
+  const activeReviewCard = activeReviewId
+    ? reviewCards.find((c) => c.id === activeReviewId) ?? null
+    : null;
+
+  useEffect(() => {
+    if (messages.length > 0 || isRouting) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages.length, isRouting]);
+
+  const closeReviewDrawer = (afterClose?: () => void) => {
+    if (!activeReviewId || isClosingDrawer) return;
+    setIsClosingDrawer(true);
+    if (closeDrawerTimerRef.current !== null) {
+      window.clearTimeout(closeDrawerTimerRef.current);
+    }
+    closeDrawerTimerRef.current = window.setTimeout(() => {
+      closeDrawerTimerRef.current = null;
+      setActiveReviewId(null);
+      setIsClosingDrawer(false);
+      afterClose?.();
+    }, 240);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (closeDrawerTimerRef.current !== null) {
+        window.clearTimeout(closeDrawerTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!activeReviewId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeReviewDrawer();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeReviewId, isClosingDrawer]);
+
+  const handleStageFiles = async (fileList: FileList | File[]) => {
+    const arr = Array.from(fileList);
+    if (arr.length === 0) return;
+    setIsParsing(true);
+    setFileErr(null);
+    const parsed: ParsedDocumentWithBinary[] = [];
+    const errors: string[] = [];
+    for (const f of arr) {
+      try {
+        parsed.push(await parseUploadedFileWithBinary(f));
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (parsed.length > 0) {
+      setStagedFiles((prev) => [...prev, ...parsed]);
+    }
+    if (errors.length > 0) {
+      setFileErr(errors.join('; '));
+    }
+    setIsParsing(false);
+  };
+
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const text = draft.trim();
+    if ((!text && stagedFiles.length === 0) || isRouting || isParsing) return;
+    const filesToSend = stagedFiles;
+    setDraft('');
+    setStagedFiles([]);
+    setFileErr(null);
+    await onSend(text, filesToSend);
+  };
+
+  const openReviewDrawer = (cardId: string) => {
+    if (closeDrawerTimerRef.current !== null) {
+      window.clearTimeout(closeDrawerTimerRef.current);
+      closeDrawerTimerRef.current = null;
+    }
+    setIsClosingDrawer(false);
+    setActiveReviewId(cardId);
+    setAnswerRevealed(false);
+  };
+
+  const dismissReviewItem = (cardId: string) => {
+    onDismissReviewCard(cardId);
+    if (activeReviewId === cardId) {
+      closeReviewDrawer();
+    }
+  };
+
+  const renderDueWhisper = (maxLines: number) => {
+    if (dueCards.length === 0) return null;
+    const shown = dueCards.slice(0, maxLines);
+
+    return (
+      <div className="mt-3 w-full max-w-[640px] space-y-0.5 px-2">
+        {shown.map((card, idx) => {
+          const courseName = courseMap.get(card.courseId)?.name.split('·')[0].trim();
+          return (
+            <div
+              key={card.id}
+              className="group flex items-center gap-1 rounded-lg px-1.5 py-0.5 transition-colors hover:bg-[#efeae4]/75"
+            >
+              <button
+                type="button"
+                onClick={() => openReviewDrawer(card.id)}
+                className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-left text-xs text-[#78716c] transition-colors group-hover:text-[#1c1917] cursor-pointer"
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-600/75" />
+                {courseName && (
+                  <span className="shrink-0 text-[11px] text-[#9b938b]">[{courseName}]</span>
+                )}
+                <span className="min-w-0 flex-1 truncate">{stripMathMarkers(card.frontPrompt)}</span>
+                {idx === shown.length - 1 && dueCards.length > shown.length && (
+                  <span className="shrink-0 font-mono text-[10.5px] text-[#a8a29e]">
+                    +{dueCards.length - shown.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dismissReviewItem(card.id);
+                }}
+                title={t.homeDismissReview}
+                aria-label={t.homeDismissReview}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[#9b938b] opacity-0 transition-all duration-150 group-hover:opacity-100 focus:opacity-100 hover:bg-[#e5ded6] hover:text-[#1c1917] cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderRightReviewDrawer = () => {
+    if (!activeReviewCard) return null;
+    const course = courseMap.get(activeReviewCard.courseId);
+
+    return (
+      <>
+        <div
+          onClick={() => closeReviewDrawer()}
+          className={`fixed inset-0 z-40 bg-[#1c1917]/18 backdrop-blur-[1px] ${
+            isClosingDrawer ? 'animate-gf-backdrop-out pointer-events-none' : 'animate-ea-fade-in'
+          }`}
+        />
+        <aside
+          role="dialog"
+          aria-label={t.reviewDrawerTitle}
+          className={`fixed inset-y-0 right-0 z-50 flex w-full max-w-[400px] flex-col border-l border-[#e7e0d9] bg-[#faf6f2] shadow-2xl ${
+            isClosingDrawer
+              ? 'animate-gf-drawer-out-right pointer-events-none'
+              : 'animate-gf-drawer-right'
+          }`}
+        >
+          <div className="flex shrink-0 items-center justify-between border-b border-[#e7e0d9] bg-white/85 px-5 py-3.5">
+            <div className="flex min-w-0 items-center gap-2">
+              {course && (
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: course.accentColor }}
+                />
+              )}
+              <span className="truncate text-xs font-semibold text-[#1c1917]">
+                {course?.name || t.reviewDrawerTitle}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => closeReviewDrawer()}
+              className="rounded-lg p-1 text-[#78716c] transition-colors hover:bg-[#f3eeea] hover:text-[#1c1917] cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 space-y-4">
+            <div className="rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow">
+              <RichStudyText
+                content={activeReviewCard.frontPrompt}
+                compact
+                className="text-[14px] font-medium leading-relaxed text-[#1c1917]"
+              />
+            </div>
+
+            {!answerRevealed ? (
+              <button
+                type="button"
+                onClick={() => setAnswerRevealed(true)}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#1c1917] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#332e2b] cursor-pointer"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                {t.reviewShowAnswer}
+              </button>
+            ) : (
+              <div className="animate-ea-fade-up space-y-3">
+                <div className="rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow space-y-2.5">
+                  <RichStudyText
+                    content={activeReviewCard.backReference}
+                    compact
+                    className="text-[13px] leading-relaxed text-[#3f3a36]"
+                  />
+                  {activeReviewCard.sourceLocation && (
+                    <div className="flex items-center gap-1.5 border-t border-[#f0eae4] pt-2 text-[11px] text-[#9b938b]">
+                      <FileText className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{activeReviewCard.sourceLocation}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        q: 1,
+                        label: t.reviewAgain,
+                        cls: 'bg-rose-50 text-rose-700 hover:bg-rose-100',
+                      },
+                      {
+                        q: 4,
+                        label: t.reviewGood,
+                        cls: 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100',
+                      },
+                      {
+                        q: 5,
+                        label: t.reviewEasy,
+                        cls: 'bg-[#1c1917] text-white hover:bg-[#332e2b]',
+                      },
+                    ] as const
+                  ).map((b) => (
+                    <button
+                      key={b.q}
+                      type="button"
+                      onClick={() => {
+                        const cardId = activeReviewCard.id;
+                        closeReviewDrawer(() => {
+                          void onGradeReviewCard(cardId, b.q);
+                        });
+                      }}
+                      className={`rounded-xl py-2 text-xs font-medium transition-colors cursor-pointer ${b.cls}`}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="shrink-0 border-t border-[#e7e0d9] bg-white/85 px-5 py-3">
+            <button
+              type="button"
+              onClick={() => {
+                const target = activeReviewCard;
+                closeReviewDrawer(() => {
+                  onReviewWithApprentice(target.courseId, target.frontPrompt);
+                });
+              }}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#e7e0d9] bg-white px-4 py-2 text-xs font-medium text-[#1c1917] transition-colors hover:border-[#1c1917] cursor-pointer"
+            >
+              <Brain className="h-3.5 w-3.5 text-amber-700" />
+              {t.reviewTeachApprentice}
+            </button>
+          </div>
+        </aside>
+      </>
+    );
+  };
+
+  const renderComposer = (centered: boolean) => (
+    <form
+      onSubmit={(e) => void handleSubmit(e)}
+      className={`w-full rounded-[24px] bg-white px-4 pt-3.5 pb-3 copilot-composer-shadow ${
+        centered ? 'max-w-[640px]' : 'max-w-[720px]'
+      }`}
+    >
+      {fileErr && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] text-rose-700">
+          <span>{fileErr}</span>
+          <button
+            type="button"
+            onClick={() => setFileErr(null)}
+            className="rounded p-0.5 hover:bg-rose-100 cursor-pointer"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
+      {stagedFiles.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {stagedFiles.map((item) => (
+            <span
+              key={item.draft.id}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-[#faf6f2] px-2.5 py-1 text-[11px] font-medium text-[#1c1917]"
+            >
+              <FileText className="h-3 w-3 text-[#78716c]" />
+              <span className="max-w-[180px] truncate">{item.draft.fileName}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setStagedFiles((prev) => prev.filter((f) => f.draft.id !== item.draft.id))
+                }
+                className="rounded-full p-0.5 text-[#9b938b] hover:bg-[#e8e1da] hover:text-[#1c1917] cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <textarea
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            void handleSubmit();
+          }
+        }}
+        placeholder={t.homePlaceholder}
+        rows={centered ? 2 : 1}
+        disabled={isRouting}
+        className="w-full resize-none bg-transparent px-1 text-[15px] leading-relaxed text-[#1c1917] placeholder:text-[#9b938b] focus:outline-none disabled:opacity-60"
+      />
+
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={isParsing || isRouting}
+            onClick={() => fileInputRef.current?.click()}
+            title={t.homeAttachTitle}
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e7e0d9] bg-white text-[#44403c] transition-all hover:bg-[#f5f0eb] hover:text-[#1c1917] active:scale-95 disabled:opacity-50 cursor-pointer"
+          >
+            {isParsing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Paperclip className="h-3.5 w-3.5" />
+            )}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept={ACCEPTED_DOCUMENT_EXTENSIONS}
+            onChange={(e) => {
+              if (e.target.files) void handleStageFiles(e.target.files);
+              e.target.value = '';
+            }}
+            className="hidden"
+          />
+        </div>
+
+        <button
+          type="submit"
+          disabled={(!draft.trim() && stagedFiles.length === 0) || isRouting || isParsing}
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all hover:bg-[#332e2b] active:scale-90 disabled:cursor-not-allowed disabled:bg-[#e7e0d9] disabled:text-[#a8a29e] cursor-pointer"
+        >
+          {isRouting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+        </button>
+      </div>
+    </form>
+  );
+
+  const dragHandlers = {
+    onDragOver: (e: React.DragEvent) => {
+      if (e.dataTransfer.types.includes('Files')) {
+        e.preventDefault();
+        setIsDragging(true);
+      }
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (e.currentTarget === e.target) setIsDragging(false);
+    },
+    onDrop: (e: React.DragEvent) => {
+      if (!e.dataTransfer.files?.length) return;
+      e.preventDefault();
+      setIsDragging(false);
+      void handleStageFiles(e.dataTransfer.files);
+    },
+  };
+
+  if (messages.length === 0 && !isRouting) {
+    return (
+      <div
+        {...dragHandlers}
+        className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 py-8"
+      >
+        {isDragging && (
+          <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#1c1917] bg-[#faf6f2]/90 backdrop-blur-xs">
+            <span className="inline-flex items-center gap-2 rounded-full bg-[#1c1917] px-4 py-2 text-xs font-medium text-white">
+              <FileText className="h-3.5 w-3.5" />
+              {t.homeDropOverlay}
+            </span>
+          </div>
+        )}
+
+        <div className="animate-ea-fade-up flex w-full max-w-[680px] flex-col items-center">
+          <div className="mb-7">
+            <GeFeraWordmark size="hero" />
+          </div>
+          {renderComposer(true)}
+          {renderDueWhisper(2)}
+        </div>
+
+        {renderRightReviewDrawer()}
+      </div>
+    );
+  }
+
+  return (
+    <div {...dragHandlers} className="relative flex min-h-0 flex-1 flex-col">
+      {isDragging && (
+        <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#1c1917] bg-[#faf6f2]/90 backdrop-blur-xs">
+          <span className="inline-flex items-center gap-2 rounded-full bg-[#1c1917] px-4 py-2 text-xs font-medium text-white">
+            <FileText className="h-3.5 w-3.5" />
+            {t.homeDropOverlay}
+          </span>
+        </div>
+      )}
+
+      <div className="flex shrink-0 items-center justify-between px-5 pt-3 pb-1">
+        <GeFeraWordmark size="sm" />
+        <button
+          type="button"
+          onClick={() => void onClearMessages()}
+          title={t.homeNewChat}
+          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-[#78716c] transition-colors hover:bg-[#efeae4] hover:text-[#1c1917] cursor-pointer"
+        >
+          <RotateCcw className="h-3 w-3" />
+          {t.homeNewChat}
+        </button>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+        <div className="mx-auto max-w-[720px] space-y-6">
+          {messages.map((msg) => {
+            if (msg.role === 'user') {
+              return (
+                <div key={msg.id} className="animate-ea-fade-up flex flex-col items-end gap-1.5">
+                  {msg.attachments && msg.attachments.length > 0 && (
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      {msg.attachments.map((att, i) => (
+                        <span
+                          key={i}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-0.5 text-[11px] text-[#57534e]"
+                        >
+                          <FileText className="h-3 w-3 text-[#9b938b]" />
+                          {att.fileName}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {msg.content && (
+                    <div className="max-w-[82%] rounded-2xl bg-[#efeae4] px-4 py-3 text-[14.5px] leading-relaxed text-[#1c1917]">
+                      <RichStudyText content={msg.content} compact />
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <div key={msg.id} className="animate-ea-fade-up space-y-2.5">
+                <div className="text-[15px] leading-[1.75] text-[#292524]">
+                  <RichStudyText content={msg.content} compact />
+                </div>
+
+                {((msg.actions && msg.actions.length > 0) ||
+                  (msg.citations && msg.citations.length > 0)) && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {msg.actions?.map((act, idx) => {
+                      const Icon = ACTION_ICON[act.target];
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => onTriggerAction(act)}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1c1917] px-3 py-1.5 text-xs font-medium text-white transition-all hover:bg-[#332e2b] active:scale-[0.97] cursor-pointer"
+                        >
+                          <Icon className="h-3.5 w-3.5 text-amber-300" />
+                          <span>{act.label}</span>
+                          <ArrowUpRight className="h-3 w-3 opacity-75" />
+                        </button>
+                      );
+                    })}
+
+                    {msg.citations?.map((cit, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => onOpenCitation(cit)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1 text-[11px] font-medium text-[#57534e] transition-colors hover:border-[#1c1917] hover:text-[#1c1917] cursor-pointer"
+                      >
+                        <FileText className="h-3 w-3 text-[#9b938b]" />
+                        <span className="max-w-[180px] truncate">{cit.title}</span>
+                        <ArrowUpRight className="h-3 w-3 text-[#9b938b]" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {isRouting && (
+            <div className="animate-ea-fade-up flex items-center gap-1.5 pl-0.5">
+              <div className="flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1.5">
+                <span className="ea-dot-1 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                <span className="ea-dot-2 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                <span className="ea-dot-3 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+              </div>
+            </div>
+          )}
+
+          <div ref={bottomRef} />
+        </div>
+      </div>
+
+      <div className="shrink-0 bg-gradient-to-t from-[#faf6f2] via-[#faf6f2] to-transparent px-5 pt-2 pb-4">
+        <div className="mx-auto flex max-w-[720px] flex-col items-center">
+          {renderComposer(false)}
+          {renderDueWhisper(1)}
+        </div>
+      </div>
+
+      {renderRightReviewDrawer()}
+    </div>
+  );
+}

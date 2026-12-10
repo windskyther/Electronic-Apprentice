@@ -12,6 +12,7 @@ import {
   ApprenticeMark,
   getKnowledgeStage,
 } from '../ApprenticeAvatar/ApprenticeAvatar.js';
+import { RichStudyText } from '../RichText/RichStudyText.js';
 
 export function MiniCompanionApp() {
   const {
@@ -245,7 +246,7 @@ export function MiniCompanionApp() {
               return (
                 <div key={msg.id} className="animate-ea-fade-up flex justify-start">
                   <div className="max-w-[88%] rounded-2xl rounded-bl-md border border-[#1c1917]/[0.08] bg-white/[0.78] px-3 py-2 text-[13px] leading-[1.65] text-[#1c1917] backdrop-blur-sm">
-                    <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                    <RichStudyText content={msg.content} compact />
                   </div>
                 </div>
               );

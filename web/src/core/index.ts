@@ -6,3 +6,8 @@ export * from './prompts/index.js';
 export * from './llm/client.js';
 export * from './llm/demoClient.js';
 export * from './engine.js';
+export * from './study/types.js';
+export * from './study/search.js';
+export * from './study/review.js';
+export * from './study/assist.js';
+export * from './study/router.js';

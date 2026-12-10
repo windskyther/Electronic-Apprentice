@@ -18,6 +18,7 @@ src-tauri/gen/schemas/
 # Local-only docs, evaluation suite & competition defense materials
 docs/
 eval/
+additional docs/
 
 # Logs & OS
 *.log

@@ -1,25 +1,24 @@
-# Electronic Apprentice · 电子学生
+# ge-fēra · 同行学伴
 
-> **Reverse the role** — You raise an AI student who strictly only knows what you have taught them.  
-> 反转“AI 教人”为“人教 AI”：基于门徒效应（Protégé Effect）的轻量化开源费曼学习工具（Web + Windows 桌面端，Local-First 零后端）。
+> **From classroom capture to true mastery** — Local-First, cross-course AI study workspace with the signature **Electronic Apprentice (电子学生)** Protégé-Effect verification engine.  
+> 面向大学生的跨端可溯源 AI 学习工作台：以**课程知识库、沉浸式公式/双语精读、跨课关联检索与间隔重复复习**为主干，内置反转角色王牌特色「**电子学生 · 费曼排雷**」（Web + Windows 桌面端，Local-First 零后端）。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-1c1917.svg)](./LICENSE)
-[![Web](https://img.shields.io/badge/Web-React_19_+_Vite_+_TypeScript-57534e.svg)](#quick-start)
+[![Web](https://img.shields.io/badge/Web-React_19_+_Vite_+_TypeScript_+_KaTeX-57534e.svg)](#quick-start)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_2_Windows_~3_MB-059669.svg)](#quick-start)
 
 ---
 
-## 核心特色
+## 核心功能体系
 
-- **显式大脑与受限闭卷检验**  
-  授课阶段将你的讲解忠实转录为可视化认知图谱（保留误区与模糊边界，绝不偷偷纠错）；闭卷考场隔离对话历史，强制学生仅依据脑内规则逐步推理作答，杜绝用预训练常识“偷偷答对”。
-- **错因精准溯源与动态掌握度**  
-  考场答错后自动标红错误节点，并一键定位回你当初讲偏或讲漏的那一句原话；支持 0–100% 实时掌握度计算与 5 阶段机器人形态演化。
-- **双模式 + 三档学生底子**  
-  - **自由漫谈模式**：零前置打开即聊，寒暄静默降噪，自动提炼话题名，支持按当前脑图谱一键「现出一题」闭卷抽查。
-  - **教材精讲模式**：支持本地上传 `.pdf` / `.docx` 参考底稿（仅考官可见，判卷附带页码/章节原文对照）或粘贴笔记自动出题，内置物理 / 计算机 / 英语 3 个示例副本，支持零基础 / 初阶 / 进阶三档知识起点。
-- **双端极简与独立半透明伴学悬浮窗**  
-  纯前端 Local-First（数据全存本机 IndexedDB，支持 `.json` 导入导出）；Windows 桌面端基于 Tauri 2 构建（安装包仅 ~2.5 MB），原生 HTTP 绕过 CORS（兼容 DeepSeek / 高校本地集群 / Ollama），自带独立可拖拽**半透明置顶伴学小窗**，与主窗口实时同步。
+- **课程空间与跨课知识关联（主干底座）**  
+  以课程/项目为单位长期沉淀 PDF / DOCX / Markdown 讲义、公式速记、阅读批注与专业术语本；内置零后端双语 IDF 全库检索，阅读新课程（如 Transformer 论文）时自动关联历史课程（如高数方差缩放）中的相关推导。
+- **沉浸式精读与三档可控助学（防能力错觉）**  
+  真实 PDF Canvas 翻页阅读 + 全局 KaTeX 数学公式与代码高亮渲染；支持划词按 **`L1 仅提示思路` / `L2 推导拆解与双语术语` / `L3 交给电子学生反向考我`** 自由选择 AI 介入程度，把思考主动权留在学生手里。
+- **王牌特色：「电子学生 · 费曼排雷引擎」（Protégé Effect）**  
+  显式大脑图谱 + 闭卷物理隔离 + Grounded CoT 代码级校验 + 确定性错因溯源（同步锚定原话与课程原文）；答错知识点自动回流至首页 SM-2 间隔重复复习卡片。
+- **多端自适应与独立半透明伴学悬浮窗**  
+  桌面侧栏 + 平板双栏 + 手机底部导航全响应适配；纯前端 Local-First（IndexedDB 离线存储，支持 `.json` 导入导出）；Windows Tauri 2 桌面端原生 HTTP 绕过 CORS，自带独立可拖拽**半透明置顶伴学悬浮窗**。
 
 ---
 

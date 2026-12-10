@@ -4,38 +4,83 @@ import {
   ApprenticeEngine,
   DemoSimulatorClient,
   OpenAICompatibleClient,
+  StudyAssistEngine,
+  StudyRouterEngine,
   appendMessage,
   applyExtractionPatch,
   buildStudyMaterialDigest,
   computeGraphMasteryScore,
   createEmptyBrain,
+  createReviewCard,
   retrieveRelevantExcerpts,
+  scheduleNextReview,
+  searchKnowledgeBase,
+  type AssistMode,
+  type Course,
+  type CourseCategory,
   type ExamQuestion,
+  type HelpLevel,
+  type HomeChatMessage,
+  type HomeRouteActionBadge,
   type LLMClient,
   type ParsedDocumentDraft,
   type ReferenceDocument,
+  type ReviewCard,
+  type ReviewQuality,
   type StudentLevel,
+  type StudyAnnotation,
+  type StudyAssistResult,
+  type StudyArtifact,
+  type StudyCapture,
 } from '@core/index.js';
 import { PRESET_SCENARIOS } from '../presets/index.js';
+import { buildStarterCourseBundles } from '../presets/courses.js';
 import { broadcastCrossWindowSync, getPlatformFetch } from '../platform/desktop.js';
-import { DEFAULT_SETTINGS, db, type AppSettings, type ExamRecord, type StudySession } from './db.js';
+import {
+  DEFAULT_SETTINGS,
+  db,
+  type AppSettings,
+  type DocumentBlobRecord,
+  type ExamRecord,
+  type StudySession,
+} from './db.js';
 import { z } from 'zod';
 
+export type AppView = 'today' | 'courses' | 'reader' | 'apprentice';
 export type WorkspaceTab = 'chat' | 'exam';
 
 interface AppState {
   initialized: boolean;
-  sessions: StudySession[];
+
+  // Core ge-fēra Study Hub entities
+  courses: Course[];
   documents: ReferenceDocument[];
-  activeSessionId: string | null;
+  annotations: StudyAnnotation[];
+  captures: StudyCapture[];
+  reviewCards: ReviewCard[];
+  dismissedReviewIds: string[];
+  artifacts: StudyArtifact[];
+  homeMessages: HomeChatMessage[];
+
+  // Signature Electronic Apprentice entities
+  sessions: StudySession[];
   settings: AppSettings;
 
-  // UI transient states
+  // Active navigation & workspace selections
+  activeView: AppView;
+  activeCourseId: string | null;
+  activeDocumentId: string | null;
+  readerTargetLocation: string | null;
+  activeSessionId: string | null;
   activeTab: WorkspaceTab;
+
+  // UI transient states
   isTeaching: boolean;
   isExamining: boolean;
   isGeneratingQuestions: boolean;
   isExtractingOutline: boolean;
+  isAssistingReader: boolean;
+  isRoutingHome: boolean;
   errorBanner: string | null;
 
   // Cross-panel highlight & traceback states
@@ -46,24 +91,96 @@ interface AppState {
   selectedQuestionId: string | null;
   draftTeachingText: string;
 
-  // Actions
+  // Lifecycle & Navigation
   init: (preferredSessionId?: string | null) => Promise<void>;
   syncFromStorage: () => Promise<void>;
+  setActiveView: (view: AppView) => void;
   setActiveTab: (tab: WorkspaceTab) => void;
   setDraftTeachingText: (text: string) => void;
   clearError: () => void;
 
+  // Home AI Orchestrator Chat
+  sendHomeMessage: (
+    text: string,
+    files?: Array<{
+      draft: ParsedDocumentDraft;
+      binaryBlob?: Omit<DocumentBlobRecord, 'documentId'>;
+    }>
+  ) => Promise<void>;
+  clearHomeMessages: () => Promise<void>;
+
+  // Course & Library actions
+  selectCourse: (courseId: string) => void;
+  createCourse: (params: {
+    name: string;
+    code?: string;
+    category: CourseCategory;
+    accentColor?: string;
+    description?: string;
+  }) => Promise<Course>;
+  deleteCourse: (courseId: string) => Promise<void>;
+  openDocumentInReader: (documentId: string, location?: string | null) => void;
+  addDocumentsToCourse: (
+    courseId: string,
+    items: Array<{ draft: ParsedDocumentDraft; binaryBlob?: Omit<DocumentBlobRecord, 'documentId'> }>
+  ) => Promise<ReferenceDocument[]>;
+  getDocumentBlob: (documentId: string) => Promise<Blob | null>;
+  removeDocument: (documentId: string) => Promise<void>;
+
+  // Reader Annotations, Quick Captures & AI Assist
+  assistReaderSelection: (params: {
+    courseId: string;
+    documentId: string;
+    location: string;
+    selectedText: string;
+    surroundingContext?: string;
+    mode: AssistMode;
+    helpLevel: Exclude<HelpLevel, 'L3'>;
+    userQuestion?: string;
+  }) => Promise<StudyAssistResult>;
+  addAnnotation: (
+    params: Omit<StudyAnnotation, 'id' | 'createdAt' | 'updatedAt'> & { addToReview?: boolean }
+  ) => Promise<StudyAnnotation>;
+  deleteAnnotation: (annotationId: string) => Promise<void>;
+  addQuickNoteCapture: (params: {
+    courseId: string;
+    title: string;
+    extractedMarkdown: string;
+    linkedDocLocation?: string;
+  }) => Promise<StudyCapture>;
+  deleteCapture: (captureId: string) => Promise<void>;
+  gradeReviewCard: (cardId: string, quality: ReviewQuality) => Promise<void>;
+  dismissReviewCard: (cardId: string) => void;
+  deleteReviewCard: (cardId: string) => Promise<void>;
+
+  // Launch Electronic Apprentice directly from Course / Document / Selection
+  launchApprenticeFromDocument: (params: {
+    courseId: string;
+    documentId: string;
+    focusTitle?: string;
+    focusExcerpt?: string;
+    location?: string;
+    studentLevel?: StudentLevel;
+  }) => Promise<StudySession>;
+
+  // Electronic Apprentice actions (100% preserved)
   selectSession: (id: string) => void;
-  createSessionFromPreset: (presetId: string, studentLevel?: StudentLevel) => Promise<StudySession>;
+  createSessionFromPreset: (
+    presetId: string,
+    studentLevel?: StudentLevel,
+    courseId?: string
+  ) => Promise<StudySession>;
   createFreeTalkSession: (params?: {
     apprenticeName?: string;
     initialMessage?: string;
+    courseId?: string;
   }) => Promise<StudySession>;
   createCustomSession: (params: {
     subject: string;
     apprenticeName: string;
     studentLevel: StudentLevel;
     studyNotes: string;
+    courseId?: string;
     documents?: ParsedDocumentDraft[];
   }) => Promise<StudySession>;
   attachDocumentsToSession: (
@@ -71,7 +188,7 @@ interface AppState {
     drafts: ParsedDocumentDraft[]
   ) => Promise<ReferenceDocument[]>;
   extractOutlinesForSession: (sessionId: string) => Promise<void>;
-  removeDocument: (documentId: string) => Promise<void>;
+  extractOutlinesForCourse: (courseId: string) => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
   resetActiveSession: () => Promise<void>;
   resetSessionsByIds: (ids: string[]) => Promise<void>;
@@ -87,10 +204,41 @@ interface AppState {
   focusGraphNode: (nodeId: string | null) => void;
 
   updateSettings: (patch: Partial<Omit<AppSettings, 'id'>>) => Promise<void>;
-  testConnection: (candidate: Pick<AppSettings, 'baseUrl' | 'apiKey' | 'model'>) => Promise<{ ok: boolean; message: string }>;
+  testConnection: (
+    candidate: Pick<AppSettings, 'baseUrl' | 'apiKey' | 'model'>
+  ) => Promise<{ ok: boolean; message: string }>;
 
   exportActiveSessionJson: () => string | null;
   importSessionJson: (rawJson: string) => Promise<StudySession>;
+}
+
+const DEFAULT_ACCENTS: Record<CourseCategory, string> = {
+  stem: '#b45309',
+  language: '#4338ca',
+  humanities: '#9f1239',
+  general: '#0f766e',
+};
+
+const DISMISSED_REVIEWS_KEY = 'gf_dismissed_review_ids';
+
+function loadDismissedReviewIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_REVIEWS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDismissedReviewIds(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DISMISSED_REVIEWS_KEY, JSON.stringify(ids));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function buildClient(settings: AppSettings): LLMClient {
@@ -108,7 +256,8 @@ function buildClient(settings: AppSettings): LLMClient {
 
 function createPresetSessionObject(
   presetId: string,
-  studentLevel: StudentLevel = 'intermediate'
+  studentLevel: StudentLevel = 'intermediate',
+  courseId?: string
 ): StudySession {
   const preset = PRESET_SCENARIOS.find((p) => p.id === presetId) ?? PRESET_SCENARIOS[0];
   const now = Date.now();
@@ -119,6 +268,7 @@ function createPresetSessionObject(
   }
   return {
     id,
+    courseId,
     title: preset.subject,
     presetId: preset.id,
     brain,
@@ -132,16 +282,31 @@ function createPresetSessionObject(
 
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
-  sessions: [],
+
+  courses: [],
   documents: [],
-  activeSessionId: null,
+  annotations: [],
+  captures: [],
+  reviewCards: [],
+  dismissedReviewIds: loadDismissedReviewIds(),
+  artifacts: [],
+  homeMessages: [],
+  sessions: [],
   settings: DEFAULT_SETTINGS,
 
+  activeView: 'today',
+  activeCourseId: null,
+  activeDocumentId: null,
+  readerTargetLocation: null,
+  activeSessionId: null,
   activeTab: 'chat',
+
   isTeaching: false,
   isExamining: false,
   isGeneratingQuestions: false,
   isExtractingOutline: false,
+  isAssistingReader: false,
+  isRoutingHome: false,
   errorBanner: null,
 
   highlightedMessageId: null,
@@ -155,20 +320,69 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().initialized) return;
     const rawSavedSettings = await db.settings.get('default');
     const savedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...rawSavedSettings, id: 'default' };
-    const [rawSessions, savedDocs] = await Promise.all([
+
+    let [
+      rawCourses,
+      rawSessions,
+      savedDocs,
+      savedAnnotations,
+      savedCaptures,
+      savedReviewCards,
+      savedArtifacts,
+      savedHomeMessages,
+    ] = await Promise.all([
+      db.courses.orderBy('updatedAt').reverse().toArray(),
       db.sessions.orderBy('updatedAt').reverse().toArray(),
       db.documents.orderBy('createdAt').reverse().toArray(),
+      db.annotations.orderBy('createdAt').reverse().toArray(),
+      db.captures.orderBy('createdAt').reverse().toArray(),
+      db.reviewCards.orderBy('nextReviewAt').toArray(),
+      db.artifacts.orderBy('updatedAt').reverse().toArray(),
+      db.homeMessages.orderBy('timestamp').toArray(),
     ]);
+
+    // Seed starter courses on brand-new install or upgrade from v0.3.0
+    if (rawCourses.length === 0) {
+      const bundles = buildStarterCourseBundles();
+      const seedCourses = bundles.map((b) => b.course);
+      const seedDocs = bundles.flatMap((b) => b.documents);
+      const seedAnns = bundles.flatMap((b) => b.annotations);
+      const seedReviews = bundles.flatMap((b) => b.reviewCards);
+
+      await Promise.all([
+        db.courses.bulkPut(seedCourses),
+        db.documents.bulkPut(seedDocs),
+        db.annotations.bulkPut(seedAnns),
+        db.reviewCards.bulkPut(seedReviews),
+      ]);
+
+      rawCourses = seedCourses;
+      savedDocs = [...seedDocs, ...savedDocs];
+      savedAnnotations = [...seedAnns, ...savedAnnotations];
+      savedReviewCards = [...seedReviews, ...savedReviewCards];
+
+      // Also seed 1 linked STEM Electronic Apprentice preset session if none exist
+      if (rawSessions.length === 0) {
+        const csStarter = createPresetSessionObject('preset_recursion', 'intermediate', 'course_stem_csnet');
+        await db.sessions.put(csStarter);
+        rawSessions = [csStarter];
+      }
+    }
+
+    // Smooth v2 -> v3 migration: attach orphan sessions/docs to a valid course and backfill mastery
+    const defaultCourseId = rawCourses[0]?.id;
     const migratedSessions: StudySession[] = [];
     const sessions = rawSessions.map((s) => {
       const hasGraph = s.brain.concepts.length > 0 || s.brain.rules.length > 0;
-      if (s.brain.masteryScore === 0 && hasGraph) {
+      const needsMastery = s.brain.masteryScore === 0 && hasGraph;
+      const needsCourse = !s.courseId && Boolean(defaultCourseId);
+      if (needsMastery || needsCourse) {
         const updated: StudySession = {
           ...s,
-          brain: {
-            ...s.brain,
-            masteryScore: computeGraphMasteryScore(s.brain),
-          },
+          courseId: s.courseId ?? defaultCourseId,
+          brain: needsMastery
+            ? { ...s.brain, masteryScore: computeGraphMasteryScore(s.brain) }
+            : s.brain,
         };
         migratedSessions.push(updated);
         return updated;
@@ -177,6 +391,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     if (migratedSessions.length > 0) {
       await db.sessions.bulkPut(migratedSessions);
+    }
+
+    const sessionCourseMap = new Map(sessions.map((s) => [s.id, s.courseId]));
+    const migratedDocs: ReferenceDocument[] = [];
+    const documents = savedDocs.map((d) => {
+      if (!d.courseId && defaultCourseId) {
+        const resolvedCourse = (d.sessionId ? sessionCourseMap.get(d.sessionId) : undefined) ?? defaultCourseId;
+        const updated: ReferenceDocument = { ...d, courseId: resolvedCourse };
+        migratedDocs.push(updated);
+        return updated;
+      }
+      return d;
+    });
+    if (migratedDocs.length > 0) {
+      await db.documents.bulkPut(migratedDocs);
     }
 
     const picked =
@@ -188,10 +417,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       initialized: true,
       settings: savedSettings,
+      courses: rawCourses,
       sessions,
-      documents: savedDocs,
+      documents,
+      annotations: savedAnnotations,
+      captures: savedCaptures,
+      reviewCards: savedReviewCards,
+      artifacts: savedArtifacts,
+      homeMessages: savedHomeMessages,
+      activeCourseId: rawCourses[0]?.id ?? null,
+      activeDocumentId: documents[0]?.id ?? null,
       activeSessionId: picked?.id ?? null,
       selectedQuestionId: picked?.questions[0]?.id ?? null,
+      activeView: preferredSessionId ? 'apprentice' : 'today',
       activeBlamedRuleIds:
         latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedRuleIds : [],
       activeBlamedConceptIds:
@@ -203,10 +441,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().isTeaching || get().isExamining || get().isGeneratingQuestions) return;
     const rawSavedSettings = await db.settings.get('default');
     const savedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...rawSavedSettings, id: 'default' };
-    const [sessions, savedDocs] = await Promise.all([
-      db.sessions.orderBy('updatedAt').reverse().toArray(),
-      db.documents.orderBy('createdAt').reverse().toArray(),
-    ]);
+    const [courses, sessions, savedDocs, annotations, captures, reviewCards, artifacts, homeMessages] =
+      await Promise.all([
+        db.courses.orderBy('updatedAt').reverse().toArray(),
+        db.sessions.orderBy('updatedAt').reverse().toArray(),
+        db.documents.orderBy('createdAt').reverse().toArray(),
+        db.annotations.orderBy('createdAt').reverse().toArray(),
+        db.captures.orderBy('createdAt').reverse().toArray(),
+        db.reviewCards.orderBy('nextReviewAt').toArray(),
+        db.artifacts.orderBy('updatedAt').reverse().toArray(),
+        db.homeMessages.orderBy('timestamp').toArray(),
+      ]);
     const currentId = get().activeSessionId;
     const active =
       (currentId ? sessions.find((s) => s.id === currentId) : undefined) ?? sessions[0] ?? null;
@@ -214,8 +459,16 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     set({
       settings: savedSettings,
+      courses,
       sessions,
       documents: savedDocs,
+      annotations,
+      captures,
+      reviewCards,
+      artifacts,
+      homeMessages,
+      activeCourseId:
+        courses.find((c) => c.id === get().activeCourseId)?.id ?? courses[0]?.id ?? null,
       activeSessionId: active?.id ?? null,
       selectedQuestionId:
         active?.questions.find((q) => q.id === get().selectedQuestionId)?.id ??
@@ -228,9 +481,644 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
+  setActiveView: (view) => set({ activeView: view, errorBanner: null }),
   setActiveTab: (tab) => set({ activeTab: tab }),
   setDraftTeachingText: (text) => set({ draftTeachingText: text }),
   clearError: () => set({ errorBanner: null }),
+
+  clearHomeMessages: async () => {
+    await db.homeMessages.clear();
+    set({ homeMessages: [] });
+    void broadcastCrossWindowSync();
+  },
+
+  sendHomeMessage: async (rawText, files = []) => {
+    const text = rawText.trim();
+    if ((!text && files.length === 0) || get().isRoutingHome) return;
+
+    const now = Date.now();
+    const userMsg: HomeChatMessage = {
+      id: `hm_u_${now}_${Math.random().toString(36).slice(2, 5)}`,
+      role: 'user',
+      content: text,
+      attachments:
+        files.length > 0
+          ? files.map((f) => ({ fileName: f.draft.fileName, fileType: f.draft.fileType }))
+          : undefined,
+      timestamp: now,
+    };
+
+    const previousMessages = get().homeMessages;
+    set((state) => ({
+      homeMessages: [...state.homeMessages, userMsg],
+      isRoutingHome: true,
+      errorBanner: null,
+    }));
+    await db.homeMessages.put(userMsg);
+
+    try {
+      const stateSnap = get();
+      const courseDocs = stateSnap.documents.filter((d) => d.sessionId === '');
+      const searchQuery = [text, ...files.map((f) => f.draft.fileName)].join(' ').trim();
+      const knowledgeHits = searchQuery
+        ? searchKnowledgeBase(
+            searchQuery,
+            {
+              courses: stateSnap.courses,
+              documents: courseDocs.length > 0 ? courseDocs : stateSnap.documents,
+              annotations: stateSnap.annotations,
+              captures: stateSnap.captures,
+              sessions: stateSnap.sessions,
+            },
+            { topK: 4 }
+          )
+        : [];
+
+      const router = new StudyRouterEngine(buildClient(stateSnap.settings));
+      const isEn = stateSnap.settings.language === 'en';
+      const decision = await router.route({
+        userText: text,
+        language: stateSnap.settings.language,
+        attachedFiles: files.map((f) => ({
+          fileName: f.draft.fileName,
+          fileType: f.draft.fileType,
+          excerpt: f.draft.chunks
+            .slice(0, 2)
+            .map((c) => c.text)
+            .join('\n')
+            .slice(0, 600),
+        })),
+        courses: stateSnap.courses,
+        documents: stateSnap.documents,
+        sessions: stateSnap.sessions.map((s) => ({
+          id: s.id,
+          courseId: s.courseId,
+          title: s.title,
+          masteryScore: s.brain.masteryScore,
+        })),
+        knowledgeHits,
+        recentMessages: previousMessages.slice(-4).map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+      });
+
+      // 1. Resolve or create target course (stay on Home until message is rendered)
+      let resolvedCourseId: string | undefined =
+        decision.targetCourseId && get().courses.some((c) => c.id === decision.targetCourseId)
+          ? decision.targetCourseId
+          : undefined;
+
+      if (decision.newCourse?.name) {
+        const created = await get().createCourse({
+          name: decision.newCourse.name,
+          code: decision.newCourse.code,
+          category: decision.newCourse.category,
+        });
+        resolvedCourseId = created.id;
+        // Restore view to 'today' so we decide navigation cleanly below
+        set({ activeView: 'today' });
+      }
+
+      if (!resolvedCourseId) {
+        resolvedCourseId = get().activeCourseId ?? get().courses[0]?.id;
+      }
+
+      // 2. Import any attached files into the resolved course
+      let importedDocId: string | undefined;
+      if (files.length > 0 && resolvedCourseId) {
+        const imported = await get().addDocumentsToCourse(resolvedCourseId, files);
+        importedDocId = imported[0]?.id;
+      }
+
+      // 3. Save quick note if requested
+      if (decision.saveNote && resolvedCourseId) {
+        await get().addQuickNoteCapture({
+          courseId: resolvedCourseId,
+          title: decision.saveNote.title,
+          extractedMarkdown: decision.saveNote.contentMarkdown,
+        });
+      }
+
+      // 4. Prepare route actions & optional auto-navigation target
+      const actions: HomeRouteActionBadge[] = [];
+      let pendingNavigation: (() => void) | null = null;
+
+      const validTargetDocId =
+        importedDocId ??
+        (decision.targetDocumentId && get().documents.some((d) => d.id === decision.targetDocumentId)
+          ? decision.targetDocumentId
+          : undefined);
+
+      const validTargetSessionId =
+        decision.targetSessionId && get().sessions.some((s) => s.id === decision.targetSessionId)
+          ? decision.targetSessionId
+          : undefined;
+
+      if (decision.route === 'reader') {
+        const fallbackCourseDoc = resolvedCourseId
+          ? get().documents.find((d) => d.courseId === resolvedCourseId && d.sessionId === '')?.id
+          : undefined;
+        const docId = validTargetDocId ?? fallbackCourseDoc ?? get().documents[0]?.id;
+        if (docId) {
+          actions.push({
+            target: 'reader',
+            label: decision.actionLabel || (isEn ? 'Open Reader' : '打开精读'),
+            courseId: resolvedCourseId,
+            documentId: docId,
+            location: decision.targetLocation,
+          });
+          if (decision.autoNavigate) {
+            pendingNavigation = () => get().openDocumentInReader(docId, decision.targetLocation);
+          }
+        }
+      } else if (decision.route === 'apprentice') {
+        let sessionId = validTargetSessionId;
+        if (!sessionId) {
+          if (validTargetDocId && resolvedCourseId) {
+            const launched = await get().launchApprenticeFromDocument({
+              courseId: resolvedCourseId,
+              documentId: validTargetDocId,
+              focusTitle: decision.apprenticeTopic ?? undefined,
+              location: decision.targetLocation ?? undefined,
+            });
+            sessionId = launched.id;
+            set({ activeView: 'today' });
+          } else {
+            const created = await get().createFreeTalkSession({
+              courseId: resolvedCourseId,
+              initialMessage: decision.apprenticeStarterMessage ?? undefined,
+            });
+            sessionId = created.id;
+            if (decision.apprenticeTopic && created.title === '自由漫谈') {
+              const renamed: StudySession = {
+                ...created,
+                title: decision.apprenticeTopic,
+                brain: { ...created.brain, subject: decision.apprenticeTopic },
+              };
+              await db.sessions.put(renamed);
+              set((s) => ({
+                sessions: s.sessions.map((item) => (item.id === renamed.id ? renamed : item)),
+              }));
+            }
+            set({ activeView: 'today' });
+          }
+        }
+        actions.push({
+          target: 'apprentice',
+          label: decision.actionLabel || (isEn ? 'Teach Student' : '去教小悟'),
+          courseId: resolvedCourseId,
+          sessionId,
+        });
+        if (decision.autoNavigate && sessionId) {
+          const targetId = sessionId;
+          pendingNavigation = () => get().selectSession(targetId);
+        }
+      } else if (decision.route === 'course' && resolvedCourseId) {
+        const cid = resolvedCourseId;
+        actions.push({
+          target: 'course',
+          label: decision.actionLabel || (isEn ? 'View Course' : '查看课程'),
+          courseId: cid,
+        });
+        if (importedDocId) {
+          actions.push({
+            target: 'reader',
+            label: isEn ? 'Open Reader' : '打开精读',
+            courseId: cid,
+            documentId: importedDocId,
+          });
+        }
+        if (decision.autoNavigate) {
+          pendingNavigation = () => get().selectCourse(cid);
+        }
+      } else if (decision.route === 'none' && validTargetDocId && decision.actionLabel) {
+        actions.push({
+          target: 'reader',
+          label: decision.actionLabel,
+          courseId: resolvedCourseId,
+          documentId: validTargetDocId,
+          location: decision.targetLocation,
+        });
+      }
+
+      // Attach concise deduplicated citations from knowledge base hits
+      const citations = knowledgeHits
+        .slice(0, 2)
+        .filter((h) => Boolean(h.documentId || h.sessionId))
+        .map((h) => ({
+          title: h.title,
+          courseId: h.courseId,
+          documentId: h.documentId,
+          sessionId: h.sessionId,
+          location: h.location,
+        }));
+
+      const assistantMsg: HomeChatMessage = {
+        id: `hm_a_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        role: 'assistant',
+        content: decision.reply,
+        actions: actions.length > 0 ? actions : undefined,
+        citations: citations.length > 0 ? citations : undefined,
+        timestamp: Date.now(),
+      };
+
+      await db.homeMessages.put(assistantMsg);
+      set((state) => ({
+        homeMessages: [...state.homeMessages, assistantMsg],
+      }));
+      void broadcastCrossWindowSync();
+
+      if (pendingNavigation) {
+        const nav = pendingNavigation;
+        window.setTimeout(() => {
+          nav();
+        }, 280);
+      }
+    } catch (err) {
+      set({
+        errorBanner: `请求失败：${err instanceof Error ? err.message : String(err)}`,
+      });
+    } finally {
+      set({ isRoutingHome: false });
+    }
+  },
+
+  selectCourse: (courseId) => {
+    const course = get().courses.find((c) => c.id === courseId);
+    if (!course) return;
+    const firstDoc = get().documents.find((d) => d.courseId === courseId);
+    set({
+      activeCourseId: courseId,
+      activeDocumentId: firstDoc?.id ?? get().activeDocumentId,
+      activeView: 'courses',
+      errorBanner: null,
+    });
+  },
+
+  createCourse: async ({ name, code, category, accentColor, description }) => {
+    const now = Date.now();
+    const course: Course = {
+      id: `course_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      name: name.trim() || '未命名课程',
+      code: code?.trim() || undefined,
+      category,
+      accentColor: accentColor || DEFAULT_ACCENTS[category],
+      description: description?.trim() || '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.courses.put(course);
+    set((state) => ({
+      courses: [course, ...state.courses],
+      activeCourseId: course.id,
+      activeView: 'courses',
+      errorBanner: null,
+    }));
+    void broadcastCrossWindowSync();
+    return course;
+  },
+
+  deleteCourse: async (courseId) => {
+    const courseDocs = get().documents.filter((d) => d.courseId === courseId);
+    const docIds = courseDocs.map((d) => d.id);
+    await Promise.all([
+      db.courses.delete(courseId),
+      db.documents.where('courseId').equals(courseId).delete(),
+      ...docIds.map((id) => db.documentBlobs.delete(id)),
+      db.annotations.where('courseId').equals(courseId).delete(),
+      db.captures.where('courseId').equals(courseId).delete(),
+      db.reviewCards.where('courseId').equals(courseId).delete(),
+      db.artifacts.where('courseId').equals(courseId).delete(),
+    ]);
+    set((state) => {
+      const nextCourses = state.courses.filter((c) => c.id !== courseId);
+      return {
+        courses: nextCourses,
+        documents: state.documents.filter((d) => d.courseId !== courseId),
+        annotations: state.annotations.filter((a) => a.courseId !== courseId),
+        captures: state.captures.filter((c) => c.courseId !== courseId),
+        reviewCards: state.reviewCards.filter((r) => r.courseId !== courseId),
+        artifacts: state.artifacts.filter((a) => a.courseId !== courseId),
+        activeCourseId:
+          state.activeCourseId === courseId ? nextCourses[0]?.id ?? null : state.activeCourseId,
+        activeDocumentId: docIds.includes(state.activeDocumentId ?? '')
+          ? null
+          : state.activeDocumentId,
+      };
+    });
+    void broadcastCrossWindowSync();
+  },
+
+  openDocumentInReader: (documentId, location = null) => {
+    const doc = get().documents.find((d) => d.id === documentId);
+    if (!doc) return;
+    set({
+      activeDocumentId: doc.id,
+      activeCourseId: doc.courseId ?? get().activeCourseId,
+      readerTargetLocation: location,
+      activeView: 'reader',
+      errorBanner: null,
+    });
+  },
+
+  addDocumentsToCourse: async (courseId, items) => {
+    if (items.length === 0) return [];
+    const docs: ReferenceDocument[] = items.map(({ draft }) => ({
+      ...draft,
+      sessionId: '',
+      courseId,
+    }));
+    const blobRecords: DocumentBlobRecord[] = items
+      .filter((item) => Boolean(item.binaryBlob))
+      .map((item) => ({
+        documentId: item.draft.id,
+        blob: item.binaryBlob!.blob,
+        mimeType: item.binaryBlob!.mimeType,
+        size: item.binaryBlob!.size,
+      }));
+
+    await Promise.all([
+      db.documents.bulkPut(docs),
+      blobRecords.length > 0 ? db.documentBlobs.bulkPut(blobRecords) : Promise.resolve(),
+      db.courses.update(courseId, { updatedAt: Date.now() }),
+    ]);
+
+    set((state) => ({
+      documents: [...docs, ...state.documents],
+      courses: state.courses.map((c) => (c.id === courseId ? { ...c, updatedAt: Date.now() } : c)),
+      activeDocumentId: docs[0]?.id ?? state.activeDocumentId,
+      errorBanner: null,
+    }));
+    void broadcastCrossWindowSync();
+    void get().extractOutlinesForCourse(courseId);
+    return docs;
+  },
+
+  getDocumentBlob: async (documentId) => {
+    const rec = await db.documentBlobs.get(documentId);
+    return rec?.blob ?? null;
+  },
+
+  removeDocument: async (documentId) => {
+    await Promise.all([db.documents.delete(documentId), db.documentBlobs.delete(documentId)]);
+    set((state) => ({
+      documents: state.documents.filter((d) => d.id !== documentId),
+      activeDocumentId: state.activeDocumentId === documentId ? null : state.activeDocumentId,
+    }));
+    void broadcastCrossWindowSync();
+  },
+
+  assistReaderSelection: async ({
+    courseId,
+    documentId,
+    location,
+    selectedText,
+    surroundingContext,
+    mode,
+    helpLevel,
+    userQuestion,
+  }) => {
+    set({ isAssistingReader: true, errorBanner: null });
+    try {
+      const course = get().courses.find((c) => c.id === courseId);
+      const doc = get().documents.find((d) => d.id === documentId);
+      const assistEngine = new StudyAssistEngine(buildClient(get().settings));
+      return await assistEngine.assistSelection({
+        courseName: course?.name ?? (get().settings.language === 'en' ? 'Course' : '学习资料'),
+        documentTitle: doc?.fileName ?? (get().settings.language === 'en' ? 'Document' : '当前文档'),
+        location,
+        selectedText,
+        surroundingContext,
+        mode,
+        helpLevel,
+        userQuestion,
+        language: get().settings.language,
+      });
+    } finally {
+      set({ isAssistingReader: false });
+    }
+  },
+
+  addAnnotation: async ({ addToReview = false, ...rest }) => {
+    const now = Date.now();
+    const annotation: StudyAnnotation = {
+      ...rest,
+      id: `ann_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.annotations.put(annotation);
+
+    let createdCard: ReviewCard | null = null;
+    if (addToReview) {
+      createdCard = createReviewCard({
+        courseId: annotation.courseId,
+        sourceType: 'annotation',
+        sourceId: annotation.id,
+        frontPrompt: annotation.isTerm
+          ? `术语/概念回顾：${annotation.quote}`
+          : `核心摘录回顾：${annotation.quote.slice(0, 90)}`,
+        backReference:
+          annotation.note ||
+          annotation.explanation ||
+          annotation.translation ||
+          '请回到原文档复习上下文细节。',
+        sourceLocation: `${annotation.documentName ?? '文档'} · ${annotation.location}`,
+        dueNow: false,
+        now,
+      });
+      await db.reviewCards.put(createdCard);
+    }
+
+    set((state) => ({
+      annotations: [annotation, ...state.annotations],
+      reviewCards: createdCard ? [...state.reviewCards, createdCard] : state.reviewCards,
+    }));
+    void broadcastCrossWindowSync();
+    return annotation;
+  },
+
+  deleteAnnotation: async (annotationId) => {
+    await db.annotations.delete(annotationId);
+    set((state) => ({
+      annotations: state.annotations.filter((a) => a.id !== annotationId),
+    }));
+    void broadcastCrossWindowSync();
+  },
+
+  addQuickNoteCapture: async ({ courseId, title, extractedMarkdown, linkedDocLocation }) => {
+    const now = Date.now();
+    const capture: StudyCapture = {
+      id: `cap_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      courseId,
+      kind: 'quick_note',
+      title: title.trim() || '课堂随手记',
+      rawText: extractedMarkdown.trim(),
+      extractedMarkdown: extractedMarkdown.trim(),
+      uncertainSpans: [],
+      verified: true,
+      linkedDocLocation,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await Promise.all([
+      db.captures.put(capture),
+      db.courses.update(courseId, { updatedAt: now }),
+    ]);
+    set((state) => ({
+      captures: [capture, ...state.captures],
+      courses: state.courses.map((c) => (c.id === courseId ? { ...c, updatedAt: now } : c)),
+    }));
+    void broadcastCrossWindowSync();
+    return capture;
+  },
+
+  deleteCapture: async (captureId) => {
+    await db.captures.delete(captureId);
+    set((state) => ({
+      captures: state.captures.filter((c) => c.id !== captureId),
+    }));
+    void broadcastCrossWindowSync();
+  },
+
+  gradeReviewCard: async (cardId, quality) => {
+    const target = get().reviewCards.find((c) => c.id === cardId);
+    if (!target) return;
+    const updated = scheduleNextReview(target, quality);
+    await db.reviewCards.put(updated);
+    set((state) => ({
+      reviewCards: state.reviewCards
+        .map((c) => (c.id === cardId ? updated : c))
+        .sort((a, b) => a.nextReviewAt - b.nextReviewAt),
+    }));
+    void broadcastCrossWindowSync();
+  },
+
+  dismissReviewCard: (cardId) => {
+    set((state) => {
+      if (state.dismissedReviewIds.includes(cardId)) return state;
+      const next = [...state.dismissedReviewIds, cardId];
+      saveDismissedReviewIds(next);
+      return { dismissedReviewIds: next };
+    });
+  },
+
+  deleteReviewCard: async (cardId) => {
+    await db.reviewCards.delete(cardId);
+    set((state) => ({
+      reviewCards: state.reviewCards.filter((c) => c.id !== cardId),
+    }));
+    void broadcastCrossWindowSync();
+  },
+
+  launchApprenticeFromDocument: async ({
+    courseId,
+    documentId,
+    focusTitle,
+    focusExcerpt,
+    location,
+    studentLevel = 'intermediate',
+  }) => {
+    const course = get().courses.find((c) => c.id === courseId);
+    const doc = get().documents.find((d) => d.id === documentId);
+    const subjectTitle =
+      focusTitle?.trim() ||
+      (doc ? `${course?.name ? `${course.name.split('·')[0].trim()} · ` : ''}${doc.fileName.replace(/\.(pdf|docx|txt|md)$/i, '')}` : course?.name ?? '精读费曼排雷');
+
+    const now = Date.now();
+    const id = `sess_${now}_${Math.random().toString(36).slice(2, 6)}`;
+    let brain = createEmptyBrain(subjectTitle, '小悟', id, studentLevel);
+
+    const studyNotes = focusExcerpt?.trim()
+      ? `[精读聚焦片段 · ${doc?.fileName ?? ''} ${location ?? ''}]\n${focusExcerpt.trim()}`
+      : '';
+    const materialDigest = buildStudyMaterialDigest(doc ? [doc] : [], studyNotes, 5500);
+
+    let questions: ExamQuestion[] = [];
+    set({ isGeneratingQuestions: true, errorBanner: null });
+    try {
+      const engine = new ApprenticeEngine(buildClient(get().settings));
+      const [qRes, fRes] = await Promise.allSettled([
+        materialDigest.trim()
+          ? engine.generateQuestions(subjectTitle, materialDigest, 2)
+          : Promise.resolve([] as ExamQuestion[]),
+        studentLevel !== 'beginner'
+          ? engine.seedFoundation(brain, studentLevel, materialDigest)
+          : Promise.resolve(brain),
+      ]);
+      if (qRes.status === 'fulfilled') questions = qRes.value;
+      if (fRes.status === 'fulfilled') brain = fRes.value;
+    } catch {
+      // fallback question below
+    } finally {
+      set({ isGeneratingQuestions: false });
+    }
+
+    if (questions.length === 0) {
+      questions = [
+        {
+          id: `reader_q1_${now}`,
+          prompt: focusExcerpt
+            ? `基于刚精读的「${location || doc?.fileName || subjectTitle}」，如果去掉默认成立条件，你对这段核心机制的理解还适用吗？请说明边界。`
+            : `请结合「${subjectTitle}」的核心原理，判断一个常见反直觉边界场景。`,
+          referenceAnswer: '需准确运用核心概念，并指出成立的隐含前提与适用边界。',
+          keyPoints: ['核心原理表述清晰', '准确说明适用边界'],
+          targetMisconception: '只看懂文字推导却忽略边界前提',
+          sourceCitation: doc ? `${doc.fileName}${location ? ` · ${location}` : ''}` : null,
+        },
+      ];
+    }
+
+    // Clone reference doc link to this session so Examiner & Coverage Diff work seamlessly
+    const session: StudySession = {
+      id,
+      courseId,
+      linkedDocumentId: doc?.id,
+      linkedLocation: location,
+      title: subjectTitle,
+      presetId: null,
+      brain,
+      questions,
+      examHistory: [],
+      lastEmotion: 'curious',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const linkedDocCopy: ReferenceDocument | null = doc
+      ? {
+          ...doc,
+          id: `doc_link_${now}_${Math.random().toString(36).slice(2, 5)}`,
+          sessionId: id,
+          courseId,
+        }
+      : null;
+
+    await Promise.all([
+      db.sessions.put(session),
+      linkedDocCopy ? db.documents.put(linkedDocCopy) : Promise.resolve(),
+    ]);
+
+    set((state) => ({
+      sessions: [session, ...state.sessions],
+      documents: linkedDocCopy ? [linkedDocCopy, ...state.documents] : state.documents,
+      activeSessionId: session.id,
+      activeCourseId: courseId,
+      activeView: 'apprentice',
+      activeTab: 'chat',
+      selectedQuestionId: session.questions[0]?.id ?? null,
+      draftTeachingText: focusExcerpt
+        ? `我刚读完「${location || doc?.fileName}」，我用自己的话给你讲讲这部分核心逻辑：`
+        : '',
+      highlightedMessageId: null,
+      highlightedNodeId: null,
+      activeBlamedRuleIds: [],
+      activeBlamedConceptIds: [],
+    }));
+    void broadcastCrossWindowSync();
+    return session;
+  },
 
   selectSession: (id) => {
     const session = get().sessions.find((s) => s.id === id);
@@ -238,21 +1126,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     const latestExam = session.examHistory[session.examHistory.length - 1];
     set({
       activeSessionId: id,
+      activeCourseId: session.courseId ?? get().activeCourseId,
+      activeView: 'apprentice',
       selectedQuestionId: session.questions[0]?.id ?? null,
       highlightedMessageId: null,
       highlightedNodeId: null,
-      activeBlamedRuleIds: latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedRuleIds : [],
-      activeBlamedConceptIds: latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedConceptIds : [],
+      activeBlamedRuleIds:
+        latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedRuleIds : [],
+      activeBlamedConceptIds:
+        latestExam && !latestExam.diagnosis.isCorrect ? latestExam.diagnosis.blamedConceptIds : [],
       errorBanner: null,
     });
   },
 
-  createSessionFromPreset: async (presetId, studentLevel = 'intermediate') => {
-    const session = createPresetSessionObject(presetId, studentLevel);
+  createSessionFromPreset: async (presetId, studentLevel = 'intermediate', courseId) => {
+    const targetCourseId = courseId ?? get().activeCourseId ?? get().courses[0]?.id;
+    const session = createPresetSessionObject(presetId, studentLevel, targetCourseId);
     await db.sessions.put(session);
     set((state) => ({
       sessions: [session, ...state.sessions],
       activeSessionId: session.id,
+      activeView: 'apprentice',
       selectedQuestionId: session.questions[0]?.id ?? null,
       activeTab: 'chat',
       highlightedMessageId: null,
@@ -272,6 +1166,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const brain = createEmptyBrain('自由漫谈', trimmedName, id, 'intermediate', 'freetalk');
     const session: StudySession = {
       id,
+      courseId: params.courseId ?? get().activeCourseId ?? get().courses[0]?.id,
       title: '自由漫谈',
       mode: 'freetalk',
       presetId: null,
@@ -287,6 +1182,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       sessions: [session, ...state.sessions],
       activeSessionId: session.id,
+      activeView: 'apprentice',
       selectedQuestionId: null,
       activeTab: 'chat',
       highlightedMessageId: null,
@@ -308,16 +1204,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     apprenticeName,
     studentLevel,
     studyNotes,
+    courseId,
     documents: docDrafts = [],
   }) => {
     const trimmedSubject = subject.trim() || '自定义学科课题';
     const trimmedName = apprenticeName.trim() || '小悟';
+    const targetCourseId = courseId ?? get().activeCourseId ?? get().courses[0]?.id;
     const now = Date.now();
     const id = `sess_${now}_${Math.random().toString(36).slice(2, 6)}`;
 
     const attachedDocs: ReferenceDocument[] = docDrafts.map((d) => ({
       ...d,
       sessionId: id,
+      courseId: targetCourseId,
     }));
     const materialDigest = buildStudyMaterialDigest(attachedDocs, studyNotes);
 
@@ -371,6 +1270,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const session: StudySession = {
       id,
+      courseId: targetCourseId,
       title: trimmedSubject,
       presetId: null,
       brain,
@@ -389,6 +1289,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       sessions: [session, ...state.sessions],
       documents: [...attachedDocs, ...state.documents],
       activeSessionId: session.id,
+      activeView: 'apprentice',
       selectedQuestionId: session.questions[0]?.id ?? null,
       activeTab: 'chat',
       highlightedMessageId: null,
@@ -405,9 +1306,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   attachDocumentsToSession: async (sessionId, drafts) => {
     if (drafts.length === 0) return [];
+    const session = get().sessions.find((s) => s.id === sessionId);
     const docs: ReferenceDocument[] = drafts.map((d) => ({
       ...d,
       sessionId,
+      courseId: session?.courseId ?? get().activeCourseId ?? undefined,
     }));
     await db.documents.bulkPut(docs);
     set((state) => ({
@@ -456,12 +1359,41 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  removeDocument: async (documentId) => {
-    await db.documents.delete(documentId);
-    set((state) => ({
-      documents: state.documents.filter((d) => d.id !== documentId),
-    }));
-    void broadcastCrossWindowSync();
+  extractOutlinesForCourse: async (courseId) => {
+    const course = get().courses.find((c) => c.id === courseId);
+    const pendingDocs = get().documents.filter(
+      (d) => d.courseId === courseId && (!d.outline || d.outline.length === 0)
+    );
+    if (!course || pendingDocs.length === 0 || get().isExtractingOutline) return;
+
+    set({ isExtractingOutline: true });
+    try {
+      const engine = new ApprenticeEngine(buildClient(get().settings));
+      const results = await Promise.allSettled(
+        pendingDocs.map(async (doc) => ({
+          doc,
+          outline: await engine.extractDocumentOutline(course.name, doc),
+        }))
+      );
+
+      const updatedDocs: ReferenceDocument[] = [];
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value.outline.length > 0) {
+          updatedDocs.push({ ...r.value.doc, outline: r.value.outline });
+        }
+      }
+
+      if (updatedDocs.length > 0) {
+        await db.documents.bulkPut(updatedDocs);
+        const updatedMap = new Map(updatedDocs.map((d) => [d.id, d]));
+        set((state) => ({
+          documents: state.documents.map((d) => updatedMap.get(d.id) ?? d),
+        }));
+        void broadcastCrossWindowSync();
+      }
+    } finally {
+      set({ isExtractingOutline: false });
+    }
   },
 
   deleteSession: async (id) => {
@@ -485,7 +1417,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       void broadcastCrossWindowSync();
       return;
     }
-    const nextActive = get().activeSessionId === id ? remaining[0] : remaining.find((s) => s.id === get().activeSessionId) ?? remaining[0];
+    const nextActive =
+      get().activeSessionId === id
+        ? remaining[0]
+        : remaining.find((s) => s.id === get().activeSessionId) ?? remaining[0];
     set({
       sessions: remaining,
       documents: remainingDocs,
@@ -564,7 +1499,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       updatedAt: Date.now(),
     };
 
-    // Optimistically render the user's message immediately before awaiting the LLM
     set((state) => ({
       isTeaching: true,
       errorBanner: null,
@@ -591,7 +1525,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
       await db.sessions.put(updated);
 
-      // Clear blamed highlights for rules/concepts that were removed or healed
       const survivingRuleIds = new Set(updated.brain.rules.map((r) => r.id));
       const stillFlawedConceptIds = new Set(
         updated.brain.concepts.filter((c) => c.status === 'flawed').map((c) => c.id)
@@ -606,7 +1539,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       }));
       void broadcastCrossWindowSync();
     } catch (err) {
-      // Roll back the optimistic message and restore draft so user never loses text
       set((state) => ({
         sessions: state.sessions.map((s) => (s.id === active.id ? active : s)),
         draftTeachingText: text,
@@ -624,7 +1556,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ isExamining: true, errorBanner: null });
     try {
       const engine = new ApprenticeEngine(buildClient(get().settings));
-      const sessionDocs = get().documents.filter((d) => d.sessionId === active.id);
+      // Pull BOTH session-attached docs AND parent course docs for Examiner citation grounding!
+      const sessionDocs = get().documents.filter(
+        (d) =>
+          d.sessionId === active.id ||
+          (active.courseId && d.courseId === active.courseId && d.sessionId === '')
+      );
       const referenceExcerpts =
         sessionDocs.length > 0
           ? retrieveRelevantExcerpts(
@@ -654,8 +1591,29 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
       await db.sessions.put(updated);
 
+      // Automatically feed uncovered misconceptions into SM-2 Review Queue!
+      let autoReviewCard: ReviewCard | null = null;
+      if (!res.diagnosis.isCorrect && active.courseId) {
+        const duplicateExists = get().reviewCards.some(
+          (rc) => rc.sourceType === 'brain_flaw' && rc.frontPrompt === question.prompt
+        );
+        if (!duplicateExists) {
+          autoReviewCard = createReviewCard({
+            courseId: active.courseId,
+            sourceType: 'brain_flaw',
+            sourceId: record.id,
+            frontPrompt: question.prompt,
+            backReference: `${res.diagnosis.misconceptionSummary ? `错因：${res.diagnosis.misconceptionSummary}\n` : ''}纠偏提示：${res.diagnosis.suggestedTeachingHint}`,
+            sourceLocation: res.diagnosis.documentReference || active.title,
+            dueNow: true,
+          });
+          await db.reviewCards.put(autoReviewCard);
+        }
+      }
+
       set((state) => ({
         sessions: [updated, ...state.sessions.filter((s) => s.id !== updated.id)],
+        reviewCards: autoReviewCard ? [autoReviewCard, ...state.reviewCards] : state.reviewCards,
         activeBlamedRuleIds: res.diagnosis.isCorrect ? [] : res.diagnosis.blamedRuleIds,
         activeBlamedConceptIds: res.diagnosis.isCorrect ? [] : res.diagnosis.blamedConceptIds,
       }));
@@ -682,7 +1640,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ isGeneratingQuestions: true, errorBanner: null });
     try {
       const engine = new ApprenticeEngine(buildClient(get().settings));
-      const sessionDocs = get().documents.filter((d) => d.sessionId === active.id);
+      const sessionDocs = get().documents.filter(
+        (d) =>
+          d.sessionId === active.id ||
+          (active.courseId && d.courseId === active.courseId && d.sessionId === '')
+      );
       const brainQuery = [
         active.brain.subject,
         ...active.brain.concepts.map((c) => `${c.label} ${c.understanding}`),
@@ -740,6 +1702,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   focusMessage: (messageId) =>
     set({
+      activeView: 'apprentice',
       activeTab: 'chat',
       highlightedMessageId: messageId,
     }),
@@ -766,7 +1729,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       const pingSchema = z.object({
         ok: z.preprocess(
-          (v) => (typeof v === 'boolean' ? v : typeof v === 'string' ? v.trim().toLowerCase() === 'true' : true),
+          (v) =>
+            typeof v === 'boolean'
+              ? v
+              : typeof v === 'string'
+                ? v.trim().toLowerCase() === 'true'
+                : true,
           z.boolean()
         ),
       });
@@ -820,6 +1788,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const id = `sess_imp_${now}`;
     const imported: StudySession = {
       id,
+      courseId: candidate.courseId ?? get().activeCourseId ?? get().courses[0]?.id,
       title: candidate.title || validBrain.subject,
       presetId: candidate.presetId ?? null,
       brain: { ...validBrain, id, masteryScore },
@@ -833,6 +1802,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       sessions: [imported, ...state.sessions],
       activeSessionId: imported.id,
+      activeView: 'apprentice',
       selectedQuestionId: imported.questions[0]?.id ?? null,
       activeTab: 'chat',
       errorBanner: null,

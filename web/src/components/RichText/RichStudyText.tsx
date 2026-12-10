@@ -1,0 +1,456 @@
+import { memo, useMemo, useState } from 'react';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
+import { Check, Copy } from 'lucide-react';
+import { useI18n } from '../../i18n/index.js';
+
+interface RichStudyTextProps {
+  content: string;
+  className?: string;
+  compact?: boolean;
+}
+
+type BlockNode =
+  | { type: 'code'; lang: string; code: string }
+  | { type: 'math'; expr: string }
+  | { type: 'heading'; level: 1 | 2 | 3 | 4; text: string }
+  | { type: 'blockquote'; lines: string[] }
+  | { type: 'list'; ordered: boolean; items: string[] }
+  | { type: 'table'; headers: string[]; rows: string[][] }
+  | { type: 'paragraph'; text: string };
+
+function renderKatexHtml(expr: string, displayMode: boolean): string {
+  try {
+    return katex.renderToString(expr.trim(), {
+      displayMode,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+    });
+  } catch {
+    return expr;
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const CODE_KEYWORDS =
+  /\b(def|return|if|elif|else|for|while|in|raise|import|from|as|class|try|except|with|None|True|False|const|let|var|function|async|await|type|interface|export|int|float|double|void|char|bool|struct|public|private|static|new|null|true|false|SELECT|FROM|WHERE|JOIN|GROUP BY|ORDER BY)\b/g;
+
+function highlightCodeLine(line: string): string {
+  const escaped = escapeHtml(line);
+  // Separate single-line comments (# or //)
+  const commentIdx = (() => {
+    const hashIdx = escaped.indexOf('#');
+    const slashIdx = escaped.indexOf('//');
+    if (hashIdx === -1) return slashIdx;
+    if (slashIdx === -1) return hashIdx;
+    return Math.min(hashIdx, slashIdx);
+  })();
+
+  const codePart = commentIdx >= 0 ? escaped.slice(0, commentIdx) : escaped;
+  const commentPart = commentIdx >= 0 ? escaped.slice(commentIdx) : '';
+
+  const coloredCode = codePart
+    .replace(/(&quot;[^&]*?&quot;|'[^']*?')/g, '<span class="text-emerald-300">$1</span>')
+    .replace(CODE_KEYWORDS, '<span class="text-amber-300 font-medium">$1</span>')
+    .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="text-sky-300">$1</span>');
+
+  if (commentPart) {
+    return `${coloredCode}<span class="text-stone-400 italic">${commentPart}</span>`;
+  }
+  return coloredCode;
+}
+
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  const { t } = useI18n();
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
+
+  const highlightedLines = useMemo(
+    () => code.split('\n').map((line) => highlightCodeLine(line)),
+    [code]
+  );
+
+  return (
+    <div className="my-2.5 overflow-hidden rounded-xl border border-[#2f2b28] bg-[#1e1b18] text-[#f5f0eb]">
+      <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5 text-[10.5px] text-stone-400">
+        <span className="font-mono uppercase tracking-wider">{lang || 'code'}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-stone-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+        >
+          {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+          {copied ? t.codeCopied : t.codeCopy}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-[12.5px] leading-relaxed">
+        <code>
+          {highlightedLines.map((html, idx) => (
+            <div
+              key={idx}
+              className="min-h-[1.35em]"
+              dangerouslySetInnerHTML={{ __html: html || '&nbsp;' }}
+            />
+          ))}
+        </code>
+      </pre>
+    </div>
+  );
+}
+
+/**
+ * Renders inline Markdown + inline KaTeX math ($...$ / \(...\)) + inline code + bold/italic.
+ */
+function renderInlineNodes(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  // Order matters: display math $$..$$, inline code `..`, \(..\), $..$, **bold**, *italic*
+  const tokenRegex =
+    /(\$\$[\s\S]+?\$\$|`[^`\n]+`|\\\([\s\S]+?\\\)|\$(?!\s)(?:\\.|[^$\n])+?(?<!\s)\$|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
+
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  let keyCounter = 0;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      nodes.push(text.slice(lastIdx, match.index));
+    }
+    const raw = match[0];
+    const key = `in_${keyCounter++}`;
+
+    if (raw.startsWith('$$') && raw.endsWith('$$')) {
+      const expr = raw.slice(2, -2);
+      nodes.push(
+        <span
+          key={key}
+          className="my-1 block overflow-x-auto py-1 text-center"
+          dangerouslySetInnerHTML={{ __html: renderKatexHtml(expr, true) }}
+        />
+      );
+    } else if (raw.startsWith('\\(') && raw.endsWith('\\)')) {
+      const expr = raw.slice(2, -2);
+      nodes.push(
+        <span
+          key={key}
+          className="inline-block align-baseline"
+          dangerouslySetInnerHTML={{ __html: renderKatexHtml(expr, false) }}
+        />
+      );
+    } else if (raw.startsWith('$') && raw.endsWith('$')) {
+      const expr = raw.slice(1, -1);
+      // Avoid accidental currency formatting like "$100" when purely digits
+      if (/^\d+(?:[.,]\d+)?$/.test(expr.trim())) {
+        nodes.push(raw);
+      } else {
+        nodes.push(
+          <span
+            key={key}
+            className="inline-block align-baseline"
+            dangerouslySetInnerHTML={{ __html: renderKatexHtml(expr, false) }}
+          />
+        );
+      }
+    } else if (raw.startsWith('`') && raw.endsWith('`')) {
+      nodes.push(
+        <code
+          key={key}
+          className="rounded-md border border-[#e7e0d9] bg-[#f3eeea] px-1.5 py-0.5 font-mono text-[0.86em] text-[#9a3412]"
+        >
+          {raw.slice(1, -1)}
+        </code>
+      );
+    } else if (raw.startsWith('**') && raw.endsWith('**')) {
+      nodes.push(
+        <strong key={key} className="font-semibold text-[#1c1917]">
+          {renderInlineNodes(raw.slice(2, -2))}
+        </strong>
+      );
+    } else if (raw.startsWith('*') && raw.endsWith('*')) {
+      nodes.push(
+        <em key={key} className="italic">
+          {renderInlineNodes(raw.slice(1, -1))}
+        </em>
+      );
+    } else {
+      nodes.push(raw);
+    }
+
+    lastIdx = tokenRegex.lastIndex;
+  }
+
+  if (lastIdx < text.length) {
+    nodes.push(text.slice(lastIdx));
+  }
+  return nodes;
+}
+
+function parseTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim());
+}
+
+function parseBlocks(markdown: string): BlockNode[] {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const blocks: BlockNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // Fenced code block
+    const fenceMatch = /^```(\w*)\s*$/.exec(trimmed);
+    if (fenceMatch) {
+      const lang = fenceMatch[1] || '';
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.push({ type: 'code', lang, code: codeLines.join('\n') });
+      continue;
+    }
+
+    // Display math block $$...$$ or \[...\]
+    if (trimmed.startsWith('$$') || trimmed.startsWith('\\[')) {
+      const isBracket = trimmed.startsWith('\\[');
+      const endToken = isBracket ? '\\]' : '$$';
+      const innerStart = trimmed.slice(2);
+      if (innerStart.includes(endToken) && innerStart.trim().length > 2) {
+        const endPos = innerStart.lastIndexOf(endToken);
+        blocks.push({ type: 'math', expr: innerStart.slice(0, endPos) });
+        i += 1;
+        continue;
+      }
+      const mathLines: string[] = [];
+      if (innerStart.trim()) mathLines.push(innerStart);
+      i += 1;
+      while (i < lines.length && !lines[i].trim().endsWith(endToken)) {
+        mathLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) {
+        const tail = lines[i].trim().slice(0, -2);
+        if (tail.trim()) mathLines.push(tail);
+        i += 1;
+      }
+      blocks.push({ type: 'math', expr: mathLines.join('\n') });
+      continue;
+    }
+
+    // Headings
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      blocks.push({
+        type: 'heading',
+        level: headingMatch[1].length as 1 | 2 | 3 | 4,
+        text: headingMatch[2].trim(),
+      });
+      i += 1;
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+        i += 1;
+      }
+      blocks.push({ type: 'blockquote', lines: quoteLines });
+      continue;
+    }
+
+    // Markdown table
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      /^\|?[\s:-]+\|[\s|:-]+$/.test(lines[i + 1].trim())
+    ) {
+      const headers = parseTableRow(trimmed);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim().includes('|') && lines[i].trim().length > 1) {
+        rows.push(parseTableRow(lines[i]));
+        i += 1;
+      }
+      blocks.push({ type: 'table', headers, rows });
+      continue;
+    }
+
+    // Unordered or ordered list
+    const ulMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
+    const olMatch = /^\d+[.)]\s+(.+)$/.exec(trimmed);
+    if (ulMatch || olMatch) {
+      const ordered = Boolean(olMatch);
+      const items: string[] = [];
+      while (i < lines.length) {
+        const t = lines[i].trim();
+        const m = ordered ? /^\d+[.)]\s+(.+)$/.exec(t) : /^[-*+]\s+(.+)$/.exec(t);
+        if (!m) break;
+        items.push(m[1]);
+        i += 1;
+      }
+      blocks.push({ type: 'list', ordered, items });
+      continue;
+    }
+
+    // Paragraph (coalesce contiguous plain text lines)
+    const paraLines: string[] = [line];
+    i += 1;
+    while (i < lines.length) {
+      const nextTrim = lines[i].trim();
+      if (
+        !nextTrim ||
+        nextTrim.startsWith('```') ||
+        nextTrim.startsWith('$$') ||
+        nextTrim.startsWith('\\[') ||
+        /^#{1,4}\s+/.test(nextTrim) ||
+        nextTrim.startsWith('>') ||
+        /^[-*+]\s+/.test(nextTrim) ||
+        /^\d+[.)]\s+/.test(nextTrim)
+      ) {
+        break;
+      }
+      paraLines.push(lines[i]);
+      i += 1;
+    }
+    blocks.push({ type: 'paragraph', text: paraLines.join('\n') });
+  }
+
+  return blocks;
+}
+
+export const RichStudyText = memo(function RichStudyText({
+  content,
+  className = '',
+  compact = false,
+}: RichStudyTextProps) {
+  const blocks = useMemo(() => parseBlocks(content), [content]);
+
+  return (
+    <div className={`${compact ? 'space-y-1.5' : 'space-y-2.5'} ${className}`}>
+      {blocks.map((block, idx) => {
+        switch (block.type) {
+          case 'code':
+            return <CodeBlock key={idx} lang={block.lang} code={block.code} />;
+
+          case 'math':
+            return (
+              <div
+                key={idx}
+                className="my-2 overflow-x-auto rounded-xl border border-[#ece6df] bg-[#fcfaf7] px-4 py-3 text-center"
+                dangerouslySetInnerHTML={{ __html: renderKatexHtml(block.expr, true) }}
+              />
+            );
+
+          case 'heading': {
+            const sizeClass =
+              block.level === 1
+                ? 'text-lg font-bold tracking-tight text-[#1c1917] pt-1'
+                : block.level === 2
+                  ? 'text-[15.5px] font-semibold tracking-tight text-[#1c1917] pt-2 border-b border-[#efeae4] pb-1'
+                  : 'text-[14px] font-semibold text-[#292524] pt-1';
+            return (
+              <div key={idx} className={sizeClass}>
+                {renderInlineNodes(block.text)}
+              </div>
+            );
+          }
+
+          case 'blockquote':
+            return (
+              <blockquote
+                key={idx}
+                className="rounded-r-xl border-l-3 border-amber-600/80 bg-amber-50/55 px-3.5 py-2 text-[13.5px] leading-relaxed text-[#44403c]"
+              >
+                {block.lines.map((l, li) => (
+                  <p key={li} className={li > 0 ? 'mt-1' : ''}>
+                    {renderInlineNodes(l)}
+                  </p>
+                ))}
+              </blockquote>
+            );
+
+          case 'list': {
+            const Tag = block.ordered ? 'ol' : 'ul';
+            return (
+              <Tag
+                key={idx}
+                className={`space-y-1 pl-5 leading-relaxed ${
+                  block.ordered ? 'list-decimal' : 'list-disc'
+                }`}
+              >
+                {block.items.map((item, ii) => (
+                  <li key={ii}>{renderInlineNodes(item)}</li>
+                ))}
+              </Tag>
+            );
+          }
+
+          case 'table':
+            return (
+              <div
+                key={idx}
+                className="my-2 overflow-x-auto rounded-xl border border-[#e7e0d9] bg-white"
+              >
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#e7e0d9] bg-[#f7f3ee]">
+                      {block.headers.map((h, hi) => (
+                        <th key={hi} className="px-3 py-2 font-semibold text-[#1c1917]">
+                          {renderInlineNodes(h)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, ri) => (
+                      <tr key={ri} className="border-b border-[#f0eae4] last:border-b-0">
+                        {row.map((cell, ci) => (
+                          <td key={ci} className="px-3 py-2 text-[#44403c]">
+                            {renderInlineNodes(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+
+          case 'paragraph':
+            return (
+              <p key={idx} className="whitespace-pre-wrap leading-relaxed">
+                {renderInlineNodes(block.text)}
+              </p>
+            );
+        }
+      })}
+    </div>
+  );
+});

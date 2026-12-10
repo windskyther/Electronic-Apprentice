@@ -28,6 +28,7 @@ import {
   ApprenticeMark,
   type KnowledgeStage,
 } from '../ApprenticeAvatar/ApprenticeAvatar.js';
+import { RichStudyText } from '../RichText/RichStudyText.js';
 
 interface ChatPanelProps {
   sessionId: string;
@@ -435,7 +436,7 @@ export function ChatPanel({
                         : 'bg-[#efeae4]'
                     }`}
                   >
-                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                    <RichStudyText content={msg.content} compact />
 
                     {isHighlighted && (
                       <div className="animate-ea-fade-in mt-2.5 flex items-center justify-between gap-3 border-t border-[#f0e6e4] pt-2 text-xs">
@@ -481,7 +482,7 @@ export function ChatPanel({
                 </div>
 
                 <div className="pl-8 text-[15px] leading-[1.75] text-[#292524]">
-                  <p className="whitespace-pre-wrap">{msg.content}</p>
+                  <RichStudyText content={msg.content} compact />
 
                   {messageOpenGaps.length > 0 && (
                     <div className="mt-3 flex flex-wrap items-center gap-2">

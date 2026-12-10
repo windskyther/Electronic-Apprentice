@@ -18,6 +18,7 @@ export default defineConfig({
           react: ['react', 'react-dom'],
           xyflow: ['@xyflow/react'],
           storage: ['dexie', 'zustand', 'zod'],
+          katex: ['katex'],
         },
       },
     },

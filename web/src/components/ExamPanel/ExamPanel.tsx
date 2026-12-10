@@ -12,6 +12,7 @@ import {
 import type { ApprenticeBrain, ExamQuestion } from '@core/index.js';
 import { useI18n } from '../../i18n/index.js';
 import type { ExamRecord } from '../../store/db.js';
+import { RichStudyText } from '../RichText/RichStudyText.js';
 
 interface ExamPanelProps {
   apprenticeName: string;
@@ -29,6 +30,8 @@ interface ExamPanelProps {
   onTraceMessage: (msgId: string) => void;
   onHighlightNode: (nodeId: string) => void;
   onBackToTeach: () => void;
+  linkedDocumentId?: string;
+  onOpenLinkedDocument?: (docId: string, location?: string | null) => void;
 }
 
 export function ExamPanel({
@@ -47,6 +50,8 @@ export function ExamPanel({
   onTraceMessage,
   onHighlightNode,
   onBackToTeach,
+  linkedDocumentId,
+  onOpenLinkedDocument,
 }: ExamPanelProps) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [customPrompt, setCustomPrompt] = useState('');
@@ -241,9 +246,9 @@ export function ExamPanel({
             key={selectedQuestion.id}
             className="animate-ea-fade-up rounded-2xl border border-[#e7e0d9] bg-white p-5 copilot-card-shadow"
           >
-            <p className="text-[16px] font-semibold leading-relaxed text-[#1c1917]">
-              {selectedQuestion.prompt}
-            </p>
+            <div className="text-[16px] font-semibold leading-relaxed text-[#1c1917]">
+              <RichStudyText content={selectedQuestion.prompt} compact />
+            </div>
             {(selectedQuestion.targetMisconception || selectedQuestion.sourceCitation) && (
               <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#78716c]">
                 {selectedQuestion.sourceCitation && (
@@ -304,7 +309,7 @@ export function ExamPanel({
               </div>
 
               <div className="rounded-2xl border border-[#e7e0d9] bg-white px-4 py-3.5 text-[15px] leading-relaxed text-[#1c1917] copilot-card-shadow">
-                {latestRecordForQuestion.answer.finalAnswer}
+                <RichStudyText content={latestRecordForQuestion.answer.finalAnswer} compact />
               </div>
 
               {latestRecordForQuestion.answer.thoughtSteps.length > 0 ? (
@@ -431,6 +436,24 @@ export function ExamPanel({
                         </p>
                       </button>
                     ))}
+
+                  {linkedDocumentId && onOpenLinkedDocument && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenLinkedDocument(
+                          linkedDocumentId,
+                          latestRecordForQuestion.diagnosis.documentReference ?? null
+                        )
+                      }
+                      className="group flex min-w-[160px] flex-col items-start justify-between rounded-2xl border border-[#e7e0d9] bg-white p-3.5 text-left copilot-card-shadow transition-all duration-200 hover:-translate-y-0.5 hover:border-[#1c1917] active:scale-[0.985] cursor-pointer"
+                    >
+                      <FileText className="h-4 w-4 text-amber-700" />
+                      <span className="mt-2 text-xs font-semibold text-[#1c1917]">
+                        {t.examViewSourceBtn}
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

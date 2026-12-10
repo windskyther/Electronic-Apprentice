@@ -1,0 +1,266 @@
+import { z } from 'zod';
+import type { ReferenceDocument } from '../documents/chunker.js';
+import type { LLMClient } from '../llm/client.js';
+import type { ChatMessage } from '../prompts/index.js';
+import type { Course, CourseCategory, KnowledgeMatch } from './types.js';
+
+export type HomeRouteTarget = 'none' | 'course' | 'reader' | 'apprentice';
+
+export interface HomeRouteActionBadge {
+  target: Exclude<HomeRouteTarget, 'none'>;
+  label: string;
+  courseId?: string;
+  documentId?: string;
+  location?: string | null;
+  sessionId?: string;
+}
+
+export interface HomeChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  attachments?: Array<{ fileName: string; fileType: string }>;
+  actions?: HomeRouteActionBadge[];
+  citations?: Array<{
+    title: string;
+    courseId: string;
+    documentId?: string;
+    sessionId?: string;
+    location?: string;
+  }>;
+  timestamp: number;
+}
+
+const CategorySchema = z.preprocess((v) => {
+  if (typeof v !== 'string') return 'stem';
+  const s = v.trim().toLowerCase();
+  if (['stem', 'language', 'humanities', 'general'].includes(s)) return s;
+  if (/外|英|语|文|paper|english/.test(s)) return 'language';
+  if (/史|哲|政|经|社|法/.test(s)) return 'humanities';
+  return 'stem';
+}, z.enum(['stem', 'language', 'humanities', 'general']));
+
+const RouteTargetSchema = z.preprocess((v) => {
+  if (typeof v !== 'string') return 'none';
+  const s = v.trim().toLowerCase();
+  if (['course', 'courses', '课程'].includes(s)) return 'course';
+  if (['reader', 'read', '精读', '阅读'].includes(s)) return 'reader';
+  if (['apprentice', 'xiaowu', '小悟', '电子学生', '费曼'].includes(s)) return 'apprentice';
+  return 'none';
+}, z.enum(['none', 'course', 'reader', 'apprentice']));
+
+const NullableStr = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim().length > 0 ? v.trim() : null),
+  z.string().nullable()
+);
+
+const CoerceBool = z.preprocess((v) => {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'string') return ['true', 'yes', '1', '是'].includes(v.trim().toLowerCase());
+  return false;
+}, z.boolean());
+
+export const HomeRouteDecisionSchema = z.object({
+  reply: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() ? v.trim() : '已为你整理好相关学习入口。'),
+    z.string()
+  ),
+  route: RouteTargetSchema,
+  autoNavigate: CoerceBool,
+  targetCourseId: NullableStr,
+  newCourse: z.preprocess(
+    (v) => {
+      if (!v || typeof v !== 'object') return null;
+      const obj = v as Record<string, unknown>;
+      if (typeof obj.name !== 'string' || !obj.name.trim()) return null;
+      return obj;
+    },
+    z
+      .object({
+        name: z.string().min(1),
+        code: z.preprocess(
+          (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined),
+          z.string().optional()
+        ),
+        category: CategorySchema,
+      })
+      .nullable()
+  ),
+  targetDocumentId: NullableStr,
+  targetLocation: NullableStr,
+  targetSessionId: NullableStr,
+  saveNote: z.preprocess(
+    (v) => {
+      if (!v || typeof v !== 'object') return null;
+      const obj = v as Record<string, unknown>;
+      if (typeof obj.contentMarkdown !== 'string' || !obj.contentMarkdown.trim()) return null;
+      return obj;
+    },
+    z
+      .object({
+        title: z.preprocess(
+          (v) => (typeof v === 'string' && v.trim() ? v.trim() : '课堂速记'),
+          z.string()
+        ),
+        contentMarkdown: z.string().min(1),
+      })
+      .nullable()
+  ),
+  apprenticeTopic: NullableStr,
+  apprenticeStarterMessage: NullableStr,
+  actionLabel: NullableStr,
+});
+
+export type HomeRouteDecision = z.infer<typeof HomeRouteDecisionSchema>;
+
+export interface HomeRouteContext {
+  userText: string;
+  language?: 'zh' | 'en';
+  attachedFiles: Array<{ fileName: string; fileType: string; excerpt: string }>;
+  courses: Course[];
+  documents: ReferenceDocument[];
+  sessions: Array<{ id: string; courseId?: string; title: string; masteryScore: number }>;
+  knowledgeHits: KnowledgeMatch[];
+  recentMessages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+}
+
+export function buildHomeRouterMessages(ctx: HomeRouteContext): ChatMessage[] {
+  const courseList = ctx.courses
+    .map((c) => `- id="${c.id}" | name="${c.name}" | category=${c.category}`)
+    .join('\n');
+
+  const docList = ctx.documents
+    .filter((d) => d.sessionId === '')
+    .slice(0, 20)
+    .map(
+      (d) =>
+        `- id="${d.id}" | courseId="${d.courseId ?? ''}" | fileName="${d.fileName}" | outline=[${(
+          d.outline ?? []
+        )
+          .map((k) => k.title)
+          .slice(0, 4)
+          .join(', ')}]`
+    )
+    .join('\n');
+
+  const sessionList = ctx.sessions
+    .slice(0, 12)
+    .map(
+      (s) =>
+        `- id="${s.id}" | courseId="${s.courseId ?? ''}" | title="${s.title}" | mastery=${s.masteryScore}%`
+    )
+    .join('\n');
+
+  const hitBlock =
+    ctx.knowledgeHits.length > 0
+      ? ctx.knowledgeHits
+          .slice(0, 4)
+          .map(
+            (h, idx) =>
+              `[${idx + 1}] (${h.courseName} / ${h.title} · ${h.location}): ${h.snippet}`
+          )
+          .join('\n')
+      : '（无命中）';
+
+  const attachmentBlock =
+    ctx.attachedFiles.length > 0
+      ? ctx.attachedFiles
+          .map(
+            (f, idx) =>
+              `附件${idx + 1}: ${f.fileName} (${f.fileType})\n摘录：${f.excerpt.slice(0, 500)}`
+          )
+          .join('\n\n')
+      : '（无附件）';
+
+  const historyBlock =
+    ctx.recentMessages && ctx.recentMessages.length > 0
+      ? ctx.recentMessages
+          .slice(-4)
+          .map((m) => `${m.role === 'user' ? '用户' : '助手'}：${m.content.slice(0, 260)}`)
+          .join('\n')
+      : '';
+
+  const isEn = ctx.language === 'en';
+  return [
+    {
+      role: 'system',
+      content: `你是 ge-fēra 的中枢学习助手与智能路由器。你既可以直接回答用户的学科疑问（数学公式用 LaTeX $...$ / $$...$$，代码用 fenced code block，语言简洁克制），也可以根据用户的意图和上传的资料，自动路由到三个板块：
+1. "course"（课程）：新建课程、将资料归档到某课程、或在课程下保存公式/课堂笔记（填写 saveNote）。
+2. "reader"（精读）：上传新资料要求精读/翻译/拆解，或要求打开/查找已有讲义精读。
+3. "apprentice"（小悟 · 电子学生）：用户想“讲给小悟听 / 费曼复述 / 考考小悟 / 检验自己有没有真懂 / 闭卷排雷”。
+4. "none"：纯粹的问答、推导、检索或闲聊，留在对话页直接回答即可。
+
+输出语言要求：${isEn ? 'Reply and actionLabel MUST be written in concise natural English.' : 'reply 与 actionLabel 使用简洁自然的中文。'}
+
+重要判断规则：
+- 若用户上传了资料文件：必须匹配最合适的已有课程 targetCourseId（或若完全属于新学科则填写 newCourse），并根据用户意图路由到 "reader"（默认精读）、"apprentice"（若明确要考小悟/排雷）或 "course"（若只要求归档整理）。
+- 若用户明确发出跳转指令（如“打开…精读”“去教小悟”“帮我建一门课并进入” / "open reader", "quiz my AI student", "create course"），设 autoNavigate: true；若只是问答或顺手记一条笔记，设 autoNavigate: false。
+- 只允许引用下方列表中真实存在的 targetCourseId / targetDocumentId / targetSessionId，严禁编造 ID。
+- 回复 reply 必须简洁凝练，不要说废话或自我吹嘘。
+
+请严格输出合法 JSON：
+{
+  "reply": "给用户的简洁回复（支持 Markdown / LaTeX）",
+  "route": "none | course | reader | apprentice",
+  "autoNavigate": false,
+  "targetCourseId": "已有课程 id 或 null",
+  "newCourse": { "name": "新课程名", "code": "可选代号", "category": "stem|language|humanities|general" } 或 null,
+  "targetDocumentId": "已有文档 id 或 null",
+  "targetLocation": "可选章节或页码或 null",
+  "targetSessionId": "已有小悟会话 id 或 null",
+  "saveNote": { "title": "笔记标题", "contentMarkdown": "整理好的笔记/公式内容" } 或 null,
+  "apprenticeTopic": "新建小悟课题名或 null",
+  "apprenticeStarterMessage": "若用户已在对话里直接开始讲知识点，可提取供小悟首轮接收，否则 null",
+  "actionLabel": "简短跳转按钮文案（如 进入课程 / 打开精读 / 去教小悟 或 Open Reader / View Course / Teach Student）或 null"
+}`,
+    },
+    {
+      role: 'user',
+      content: `语言：${isEn ? 'en' : 'zh'}
+已有课程：
+${courseList || '（暂无）'}
+
+已有课程资料：
+${docList || '（暂无）'}
+
+已有电子学生课题：
+${sessionList || '（暂无）'}
+
+本地知识库检索命中：
+${hitBlock}
+
+${historyBlock ? `最近对话：\n${historyBlock}\n\n` : ''}本次上传附件：
+${attachmentBlock}
+
+用户消息：
+"""
+${ctx.userText || '（用户仅上传了资料）'}
+"""`,
+    },
+  ];
+}
+
+export class StudyRouterEngine {
+  private readonly llm: LLMClient;
+
+  constructor(llm: LLMClient) {
+    this.llm = llm;
+  }
+
+  async route(ctx: HomeRouteContext): Promise<HomeRouteDecision> {
+    const messages = buildHomeRouterMessages(ctx);
+    return this.llm.completeJson(messages, HomeRouteDecisionSchema, {
+      temperature: 0.2,
+    });
+  }
+}
+
+export function inferCategoryFromText(text: string): CourseCategory {
+  if (/英语|外文|论文|paper|attention|transformer|grammar|literature/i.test(text)) {
+    return 'language';
+  }
+  if (/历史|哲学|经济|法律|心理|社会|文学/i.test(text)) {
+    return 'humanities';
+  }
+  return 'stem';
+}

@@ -178,6 +178,116 @@ html.ea-mini-window #root {
   animation: ea-thinking-wave 1.2s ease-in-out 0.32s infinite;
 }
 
+/* Directional vertical page-slide transitions between primary views */
+@keyframes gf-slide-out-up {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -100%, 0);
+    opacity: 0.85;
+  }
+}
+
+@keyframes gf-slide-in-up {
+  0% {
+    transform: translate3d(0, 100%, 0);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes gf-slide-out-down {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 100%, 0);
+    opacity: 0.85;
+  }
+}
+
+@keyframes gf-slide-in-down {
+  0% {
+    transform: translate3d(0, -100%, 0);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+.animate-gf-slide-out-up {
+  animation: gf-slide-out-up 270ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-gf-slide-in-up {
+  animation: gf-slide-in-up 300ms cubic-bezier(0.16, 1, 0.3, 1) 110ms both;
+  will-change: transform, opacity;
+}
+
+.animate-gf-slide-out-down {
+  animation: gf-slide-out-down 270ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-gf-slide-in-down {
+  animation: gf-slide-in-down 300ms cubic-bezier(0.16, 1, 0.3, 1) 110ms both;
+  will-change: transform, opacity;
+}
+
+@keyframes gf-drawer-in-right {
+  from {
+    transform: translate3d(100%, 0, 0);
+    opacity: 0.7;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes gf-drawer-out-right {
+  from {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+    opacity: 0.65;
+  }
+}
+
+@keyframes gf-backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.animate-gf-drawer-right {
+  animation: gf-drawer-in-right 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-gf-drawer-out-right {
+  animation: gf-drawer-out-right 240ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-gf-backdrop-out {
+  animation: gf-backdrop-out 220ms ease forwards;
+}
+
 /* Smooth panel width/opacity drawer easing */
 .ea-drawer-transition {
   transition:
@@ -227,6 +337,24 @@ html.ea-mini-window #root {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #c7beb5;
+}
+
+/* KaTeX warm paper polish */
+.katex-display {
+  margin: 0.25rem 0 !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.15rem 0;
+}
+
+.katex {
+  font-size: 1.03em;
+  color: #1c1917;
+}
+
+/* Mobile bottom nav safe area support */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
 @media (prefers-reduced-motion: reduce) {

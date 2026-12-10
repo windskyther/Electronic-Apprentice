@@ -46,6 +46,12 @@ export class DemoSimulatorClient implements LLMClient {
     const sys = messages[0]?.content ?? '';
     const user = messages[1]?.content ?? '';
 
+    if (sys.includes('中枢学习助手与智能路由器')) {
+      return schema.parse(this.simulateHomeRouter(user));
+    }
+    if (sys.includes('学习精读助手')) {
+      return schema.parse(this.simulateStudyAssist(user));
+    }
     if (sys.includes('前置知识初始化器')) {
       return schema.parse(this.simulateFoundationSeed(user));
     }
@@ -701,6 +707,349 @@ export class DemoSimulatorClient implements LLMClient {
           sourceCitation,
         },
       ],
+    };
+  }
+
+  private simulateStudyAssist(userContent: string) {
+    const quote = extractUserBlock(userContent, '选中原文：\n"""', '"""') || '所选段落';
+    const isL1 = userContent.includes('帮助梯度：L1');
+    const isBilingual = userContent.includes('辅助模式：bilingual');
+    const isDerivation = userContent.includes('辅助模式：derivation_check');
+
+    const hasTaylor = /泰勒|Taylor|佩亚诺|Peano|余项|o\(x/i.test(quote);
+    const hasAttention = /Attention|softmax|d_k|dot-product|scaled|variance/i.test(quote);
+    const hasRecursion = /递归|调用栈|Base Case|stack|301|302/i.test(quote);
+
+    if (isBilingual || hasAttention) {
+      return {
+        summary: '结合专业语境保留原文结构，提炼核心术语与数学直觉',
+        translation: hasAttention
+          ? '我们通过点积计算查询向量与所有键向量的相关性，每个结果除以 $\\sqrt{d_k}$ 进行缩放，再经过 softmax 函数得到各值向量的权重分布。当维度 $d_k$ 较大时，点积的方差会线性增长，若不缩放会把 softmax 推入梯度极小的饱和区。'
+          : `【语境参考译文】${quote.slice(0, 140)}（保留学科专业表述与逻辑衔接，建议核对上下文中的边界条件）。`,
+        contentMarkdown: isL1
+          ? `### L1 思路启发（不直接剧透结论）\n\n1. 先观察核心表达式中的**缩放因子**或**前提假设**：如果去掉它，数值尺度会如何随维度变化？\n2. 联系你在《高等数学》中学过的**方差线性性质**与 **$\mathrm{softmax}$ 指数敏感性**：输入量级变大时，梯度会发生什么变化？`
+          : `### 双语精读与逻辑拆解\n\n- **核心机制**：将点积 $QK^\\top$ 除以 $\\sqrt{d_k}$ 使输入方差稳定在 $1$ 左右，避免梯度消失。\n- **表达式**：\n\n$$\\mathrm{Attention}(Q,K,V)=\\mathrm{softmax}\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$\n\n- **易错边界**：缩放因子是 $\\sqrt{d_k}$ 而非 $d_k$，因为独立同分布随机变量求和时方差按 $d_k$ 增长、标准差按 $\\sqrt{d_k}$ 增长。`,
+        keyTerms: hasAttention
+          ? [
+              {
+                term: 'Scaled Dot-Product Attention',
+                translation: '缩放点积注意力',
+                definition: '用 1/√d_k 对点积结果缩放后再做 softmax 归一化的注意力计算方式',
+              },
+              {
+                term: 'Vanishing Gradients',
+                translation: '梯度消失',
+                definition: 'softmax 输入过大进入饱和区后，反向传播梯度趋近于零的现象',
+              },
+            ]
+          : [
+              {
+                term: quote.slice(0, 20),
+                translation: '核心专业术语',
+                definition: '结合当前段落上下文提炼的关键学科概念，建议收藏至术语本',
+              },
+            ],
+        selfCheckQuestion: hasAttention
+          ? '为什么 Scaled Dot-Product Attention 要除以 √d_k 而不是直接除以 d_k？如果不除会发生什么？'
+          : `你能用自己的话解释「${quote.slice(0, 24)}」在当前章节中的核心作用和成立前提吗？`,
+      };
+    }
+
+    if (hasTaylor) {
+      return {
+        summary: isL1
+          ? '先锁定展开点与同阶余项，再验证极限前提'
+          : '泰勒展开必须对齐展开点、阶数与高阶无穷小余项',
+        translation: null,
+        contentMarkdown: isL1
+          ? `### L1 推导提示（先自己试一步）\n\n1. 先确认极限趋近点是 $x \\to x_0$（麦克劳林公式要求 $x \\to 0$）；\n2. 观察分母的最低次幂阶数 $n$，思考分子各函数至少需要展开到第几阶才不会把主部消掉？\n3. 想想**佩亚诺余项** $o(x^n)$ 和**拉格朗日余项**分别适用于什么题型？`
+          : `### L2 分步推导与边界核对\n\n1. **展开式**：\n\n$$f(x) = \\sum_{k=0}^{n} \\frac{f^{(k)}(x_0)}{k!}(x-x_0)^k + o\\big((x-x_0)^n\\big)$$\n\n2. **阶数匹配原则**：处理 $\\lim_{x\\to 0}\\frac{\\sin x - x}{x^3}$ 时，分母为 $3$ 阶，分子 $\\sin x = x - \\frac{x^3}{6} + o(x^3)$ 至少展开到 $3$ 阶，主部相消后余下 $-\\frac{1}{6}$。\n3. **高频误区**：加减运算切忌盲目等价无穷小替换，且佩亚诺余项只能用于求局部极限，**不能用于全局误差估值**。`,
+        keyTerms: [
+          {
+            term: 'Peano Remainder / 佩亚诺余项',
+            translation: '佩亚诺型余项 o((x-x₀)ⁿ)',
+            definition: '刻画展开点局部高阶无穷小趋势，专用于极限计算而非定量误差估计',
+          },
+        ],
+        selfCheckQuestion: '在求极限时，为什么佩亚诺余项 o(x^n) 不能用来直接估算 x=0.5 处的精确截断误差？',
+      };
+    }
+
+    if (hasRecursion) {
+      return {
+        summary: isL1
+          ? '检查两个铁律：终止条件 + 向终止收敛的规模缩小'
+          : '递归必须具备可达的 Base Case，每次调用均占用独立栈帧',
+        translation: null,
+        contentMarkdown: isL1
+          ? `### L1 思路启发\n\n1. 试着把函数调用画成一叠盘子（调用栈）：如果没有“最上面能直接拿走”的终止分支会发生什么？\n2. 检查每次递归调用传入的参数是否**严格向终止条件收敛**。`
+          : `### L2 核心机制与代码对照\n\n\`\`\`python\ndef fact(n: int) -> int:\n    if n <= 1:      # Base Case：必须先判断且可达\n        return 1\n    return n * fact(n - 1)  # 规模严格递减\n\`\`\`\n\n- **栈帧开销**：每次未返回的子调用都会在调用栈保留局部变量与返回地址；缺少 Base Case 会触发 \`StackOverflowError\`。`,
+        keyTerms: [
+          {
+            term: 'Base Case / 递归基',
+            translation: '终止条件',
+            definition: '无需继续递归即可直接返回结果的边界分支，防止无限入栈',
+          },
+        ],
+        selfCheckQuestion: '如果一个递归函数写了 if n == 0 return 1，但调用传入了负数 n = -1，调用栈会发生什么？',
+      };
+    }
+
+    return {
+      summary: isL1
+        ? 'L1 启发：先定位前置条件，再尝试自己口述因果链'
+        : isDerivation
+          ? 'L2 推导拆解：已梳理核心条件、逻辑步骤与高频边界漏洞'
+          : 'L2 精读拆解：核心观点、关键术语与反直觉边界',
+      translation: null,
+      contentMarkdown: isL1
+        ? `### L1 思路启发（把思考留给你）\n\n围绕选段 **「${quote.slice(0, 42)}…」**：\n\n1. 这段论述隐含了哪 **1–2 个前提条件**？如果前提不成立会怎样？\n2. 你能否举出一个生活或工程里的具体例子，自己先推演一遍再切到 L2 核对？`
+        : `### L2 分步解析\n\n- **核心对象**：${quote.slice(0, 80)}\n- **逻辑抓手**：拆分为「定义前提 → 因果推导 → 边界反例」三段记忆；\n- **防假懂建议**：看懂解析不等于真掌握——点击下方「交给电子学生排雷」，合上材料用自己的话讲给小悟听。`,
+      keyTerms: [
+        {
+          term: quote.trim().slice(0, 18),
+          translation: '关键知识点',
+          definition: '当前精读段落的核心概念锚点',
+        },
+      ],
+      selfCheckQuestion: `如果不看原文，你能说清楚「${quote.trim().slice(0, 26)}」的成立条件和最容易用错的场景吗？`,
+    };
+  }
+
+  private simulateHomeRouter(userContent: string) {
+    const isEn = userContent.startsWith('语言：en');
+    const userMsg = extractUserBlock(userContent, '用户消息：\n"""', '"""');
+    const attachments = extractUserBlock(userContent, '本次上传附件：\n', '\n\n用户消息：');
+    const hasAttachment = attachments && !attachments.includes('（无附件）');
+    const coursesBlock = extractUserBlock(userContent, '已有课程：\n', '\n\n已有课程资料：');
+    const docsBlock = extractUserBlock(userContent, '已有课程资料：\n', '\n\n已有电子学生课题：');
+
+    const parseId = (block: string, keywordRegex: RegExp): string | null => {
+      for (const line of block.split('\n')) {
+        if (keywordRegex.test(line)) {
+          const m = /id="([^"]+)"/.exec(line);
+          if (m?.[1]) return m[1];
+        }
+      }
+      return null;
+    };
+
+    const firstCourseId = parseId(coursesBlock, /id="/);
+    const calcCourseId = parseId(coursesBlock, /高数|高等数学|泰勒|MATH/i);
+    const csCourseId = parseId(coursesBlock, /数据结构|计算机网络|递归|HTTP|CS-/i);
+    const paperCourseId = parseId(coursesBlock, /外文|Transformer|Attention|AI-/i);
+
+    const calcDocId = parseId(docsBlock, /泰勒|高数|calculus/i);
+    const csDocId = parseId(docsBlock, /递归|HTTP|csnet/i);
+    const paperDocId = parseId(docsBlock, /Attention|Transformer|paper/i);
+
+    const combined = `${userMsg} ${attachments}`;
+    const matchedCourseId =
+      (/泰勒|佩亚诺|高数|极限|微积分|导数|积分/i.test(combined) ? calcCourseId : null) ??
+      (/递归|栈|HTTP|301|302|307|计网|数据结构|算法/i.test(combined) ? csCourseId : null) ??
+      (/Attention|Transformer|softmax|论文|英文|外文/i.test(combined) ? paperCourseId : null) ??
+      firstCourseId;
+
+    // 1. Electronic Apprentice intent
+    if (/小悟|电子学生|费曼|考考我|排雷|我给你讲|讲给.*听|测试.*懂|feynman|quiz me|teach.*student|apprentice|tutor/i.test(userMsg)) {
+      const topicMatch = /(?:讲一下|考考我|排雷|复习|学|about|on)\s*([^\n，。？！]{2,22})/i.exec(userMsg);
+      const topic =
+        topicMatch?.[1]?.trim() ||
+        (hasAttachment
+          ? isEn
+            ? 'Document Quiz'
+            : '新资料排雷'
+          : isEn
+            ? 'Concept Check'
+            : '概念复述排雷');
+      const targetDocId =
+        (/泰勒|佩亚诺|高数|taylor/i.test(combined) ? calcDocId : null) ??
+        (/递归|HTTP|301|302|307|recursion/i.test(combined) ? csDocId : null) ??
+        (/Attention|softmax/i.test(combined) ? paperDocId : null);
+
+      return {
+        reply: isEn
+          ? hasAttachment
+            ? 'Attached as Examiner reference — switching to AI Student.'
+            : `Ready to test "${topic}" with your AI Student.`
+          : hasAttachment
+            ? `已将资料挂载为考官底稿，准备切入「小悟」开展费曼排雷。`
+            : `已为你准备好「${topic}」排雷课题，可以直接开口讲给小悟听。`,
+        route: 'apprentice',
+        autoNavigate: true,
+        targetCourseId: matchedCourseId,
+        newCourse: null,
+        targetDocumentId: targetDocId,
+        targetLocation: null,
+        targetSessionId: null,
+        saveNote: null,
+        apprenticeTopic: topic,
+        apprenticeStarterMessage: null,
+        actionLabel: isEn ? 'Teach Student' : '去教小悟',
+      };
+    }
+
+    // 2. Create new course or save note intent
+    const newCourseMatch =
+      /(?:(?:新建|创建|添加)(?:一门)?(?:课程|科目)|create\s+(?:a\s+)?course)[：:\s《「"']*([^》」"'\n，。.]{2,28})/i.exec(
+        userMsg
+      );
+    if (newCourseMatch?.[1]) {
+      const name = newCourseMatch[1].trim();
+      return {
+        reply: isEn
+          ? `Created course "${name}"${hasAttachment ? ' with attached files' : ''}.`
+          : `已创建课程「${name}」${hasAttachment ? '并归档上传的资料' : ''}。`,
+        route: 'course',
+        autoNavigate: true,
+        targetCourseId: null,
+        newCourse: {
+          name,
+          category: /英|外|文|论文|english|paper|lit/i.test(name) ? 'language' : 'stem',
+        },
+        targetDocumentId: null,
+        targetLocation: null,
+        targetSessionId: null,
+        saveNote: null,
+        apprenticeTopic: null,
+        apprenticeStarterMessage: null,
+        actionLabel: isEn ? 'Open Course' : '进入课程',
+      };
+    }
+
+    if (/记(?:一条|个|下)?(?:笔记|公式|速记)|归档|存(?:进|入|到)课程|save note|archive|jot/i.test(userMsg)) {
+      const cleanedBody = userMsg
+        .replace(/^(?:帮我)?(?:记(?:一条|个|下)?(?:笔记|公式|速记)|存(?:进|入|到)[^：:\n]*|save note|jot)[：:\s]*/i, '')
+        .trim();
+      return {
+        reply: isEn
+          ? 'Saved to the matching course.'
+          : hasAttachment
+            ? '已将资料与要点归档到对应课程。'
+            : '已整理并存入对应课程的速记中。',
+        route: 'course',
+        autoNavigate: false,
+        targetCourseId: matchedCourseId,
+        newCourse: null,
+        targetDocumentId: null,
+        targetLocation: null,
+        targetSessionId: null,
+        saveNote: cleanedBody
+          ? {
+              title: cleanedBody.slice(0, 22),
+              contentMarkdown: cleanedBody,
+            }
+          : null,
+        apprenticeTopic: null,
+        apprenticeStarterMessage: null,
+        actionLabel: isEn ? 'View Course' : '查看课程',
+      };
+    }
+
+    // 3. Reader intent (either uploaded files or explicit read/open request)
+    if (hasAttachment || /精读|打开.*(?:讲义|课件|论文|PDF|文档)|阅读|翻译|\bread\b|open.*(?:pdf|doc|paper|notes)/i.test(userMsg)) {
+      const targetDocId = hasAttachment
+        ? null
+        : (/泰勒|高数|佩亚诺|taylor|calculus/i.test(combined) ? calcDocId : null) ??
+          (/递归|HTTP|计网|recursion/i.test(combined) ? csDocId : null) ??
+          (/Attention|Transformer|论文|英文|paper/i.test(combined) ? paperDocId : null) ??
+          calcDocId;
+
+      return {
+        reply: isEn
+          ? hasAttachment
+            ? 'Imported into the course — opening Reader.'
+            : 'Opening the matching document in Reader.'
+          : hasAttachment
+            ? '已导入资料并匹配所属课程，正在打开精读视图。'
+            : '已为你定位到对应讲义，可直接划词拆解或双语对照。',
+        route: 'reader',
+        autoNavigate: true,
+        targetCourseId: matchedCourseId,
+        newCourse: null,
+        targetDocumentId: targetDocId,
+        targetLocation: null,
+        targetSessionId: null,
+        saveNote: null,
+        apprenticeTopic: null,
+        apprenticeStarterMessage: null,
+        actionLabel: isEn ? 'Open Reader' : '打开精读',
+      };
+    }
+
+    // 4. Direct STEM / cross-course Q&A (stays in Home chat)
+    if (/sqrt|d_k|softmax|attention|方差/i.test(userMsg)) {
+      return {
+        reply: isEn
+          ? `For independent components $q_i, k_i$ (mean $0$, variance $1$), the dot product has $\\mathrm{Var}(q\\cdot k)=d_k$ and standard deviation $\\sqrt{d_k}$.\n\n$$\\mathrm{Attention}(Q,K,V)=\\mathrm{softmax}\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$\n\nDividing by $\\sqrt{d_k}$ keeps the variance at $1$ so $\\mathrm{softmax}$ does not saturate into tiny gradients.`
+          : `因为独立同分布分量 $q_i, k_i$（均值 $0$、方差 $1$）的点积满足 $\\mathrm{Var}(q\\cdot k)=d_k$，标准差为 $\\sqrt{d_k}$。\n\n$$\\mathrm{Attention}(Q,K,V)=\\mathrm{softmax}\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$$\n\n除以 $\\sqrt{d_k}$ 可将点积方差拉回 $1$，防止 $\\mathrm{softmax}$ 进入梯度极小的饱和区。`,
+        route: 'none',
+        autoNavigate: false,
+        targetCourseId: paperCourseId ?? calcCourseId,
+        newCourse: null,
+        targetDocumentId: paperDocId ?? calcDocId,
+        targetLocation: null,
+        targetSessionId: null,
+        saveNote: null,
+        apprenticeTopic: null,
+        apprenticeStarterMessage: null,
+        actionLabel: isEn ? 'Open Source' : '对照原文',
+      };
+    }
+
+    if (/泰勒|佩亚诺|余项|极限|taylor|peano/i.test(userMsg)) {
+      return {
+        reply: isEn
+          ? `Taylor expansion with Peano remainder:\n\n$$f(x)=\\sum_{k=0}^{n}\\frac{f^{(k)}(x_0)}{k!}(x-x_0)^k + o\\big((x-x_0)^n\\big)$$\n\n- Match the denominator's order when cancelling terms in limits;\n- Use Lagrange remainder (not Peano) for numerical truncation error bounds.`
+          : `带佩亚诺余项的泰勒公式：\n\n$$f(x)=\\sum_{k=0}^{n}\\frac{f^{(k)}(x_0)}{k!}(x-x_0)^k + o\\big((x-x_0)^n\\big)$$\n\n- **求极限**：遵循上下同阶原则，加减法不可盲目等价无穷小代换；\n- **估误差**：佩亚诺余项仅刻画局部趋势，具体点截断误差上界须用拉格朗日余项。`,
+        route: 'none',
+        autoNavigate: false,
+        targetCourseId: calcCourseId,
+        newCourse: null,
+        targetDocumentId: calcDocId,
+        targetLocation: null,
+        targetSessionId: null,
+        saveNote: null,
+        apprenticeTopic: null,
+        apprenticeStarterMessage: null,
+        actionLabel: isEn ? 'Open Notes' : '打开讲义',
+      };
+    }
+
+    if (/递归|301|302|307|http|recursion/i.test(userMsg)) {
+      return {
+        reply: isEn
+          ? `- **Recursion**: requires a reachable \`Base Case\` and strictly converging input size to avoid \`StackOverflowError\`.\n- **HTTP Redirects**: \`301\` caches permanently, \`302\` may rewrite POST to GET, while \`307\` strictly preserves the HTTP method and body.`
+          : `- **递归两要素**：必须同时具备可达的 \`Base Case\` 与严格收敛的参数规模，否则会不断压栈触发 \`StackOverflowError\`。\n- **HTTP 重定向**：\`301\` 永久缓存，\`302\` 历史实现常把 POST 改为 GET，需要严格保留 \`POST\` 与请求体时请用 \`307\`。`,
+        route: 'none',
+        autoNavigate: false,
+        targetCourseId: csCourseId,
+        newCourse: null,
+        targetDocumentId: csDocId,
+        targetLocation: null,
+        targetSessionId: null,
+        saveNote: null,
+        apprenticeTopic: null,
+        apprenticeStarterMessage: null,
+        actionLabel: isEn ? 'Open Notes' : '打开讲义',
+      };
+    }
+
+    return {
+      reply: isEn
+        ? `Got "${userMsg.slice(0, 36)}". Drop a PDF/Word/Markdown file to read, save a note to a course, or ask to quiz your AI Student.`
+        : `收到「${userMsg.slice(0, 36)}」。可继续提问、拖入资料精读，或说“去教小悟”开启排雷。`,
+      route: 'none',
+      autoNavigate: false,
+      targetCourseId: matchedCourseId,
+      newCourse: null,
+      targetDocumentId: null,
+      targetLocation: null,
+      targetSessionId: null,
+      saveNote: null,
+      apprenticeTopic: null,
+      apprenticeStarterMessage: null,
+      actionLabel: null,
     };
   }
 }

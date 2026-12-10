@@ -21,6 +21,7 @@ export interface DocumentKeyPoint {
 export interface ReferenceDocument {
   id: string;
   sessionId: string;
+  courseId?: string;
   fileName: string;
   fileType: DocumentFileType;
   pageCount?: number;
@@ -28,6 +29,8 @@ export interface ReferenceDocument {
   scannedPagesWarning?: string;
   chunks: DocumentChunk[];
   outline?: DocumentKeyPoint[];
+  sourceMarkdown?: string;
+  pageTexts?: Array<{ page: number; text: string }>;
   createdAt: number;
 }
 
@@ -254,12 +257,16 @@ export function parseDocxArrayBuffer(
   }
 
   const totalChars = chunks.reduce((sum, ch) => sum + ch.text.length, 0);
+  const sourceMarkdown = sections
+    .map((s) => `## ${s.location}\n\n${s.text}`)
+    .join('\n\n');
   return {
     id,
     fileName,
     fileType: 'docx',
     totalChars,
     chunks,
+    sourceMarkdown,
     createdAt: Date.now(),
   };
 }
@@ -306,6 +313,7 @@ export function parsePlainTextContent(text: string, fileName: string): ParsedDoc
     fileType: 'text',
     totalChars,
     chunks,
+    sourceMarkdown: clean,
     createdAt: Date.now(),
   };
 }
@@ -315,7 +323,7 @@ export function parsePlainTextContent(text: string, fileName: string): ParsedDoc
  * - Lowercase ASCII words/identifiers (len >= 2)
  * - CJK bigrams + unigrams (captures Chinese technical compounds accurately)
  */
-function tokenizeForSearch(text: string): string[] {
+export function tokenizeForSearch(text: string): string[] {
   const lower = text.toLowerCase();
   const tokens: string[] = [];
 

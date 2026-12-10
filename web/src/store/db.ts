@@ -3,11 +3,17 @@ import type {
   ApprenticeBrain,
   ApprenticeEmotion,
   ApprenticeExamAnswer,
+  Course,
   ExamDiagnosis,
   ExamQuestion,
   GroundednessReport,
+  HomeChatMessage,
   ReferenceDocument,
+  ReviewCard,
   SessionMode,
+  StudyAnnotation,
+  StudyArtifact,
+  StudyCapture,
   TracedOrigin,
 } from '@core/index.js';
 
@@ -24,6 +30,9 @@ export interface ExamRecord {
 
 export interface StudySession {
   id: string;
+  courseId?: string;
+  linkedDocumentId?: string;
+  linkedLocation?: string;
   title: string;
   mode?: SessionMode;
   presetId: string | null;
@@ -33,6 +42,13 @@ export interface StudySession {
   lastEmotion: ApprenticeEmotion;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface DocumentBlobRecord {
+  documentId: string;
+  blob: Blob;
+  mimeType: string;
+  size: number;
 }
 
 export type AppLanguage = 'zh' | 'en';
@@ -50,7 +66,7 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   id: 'default',
   language: 'zh',
-  mode: 'live',
+  mode: 'demo',
   baseUrl: 'https://api.deepseek.com/v1',
   apiKey: '',
   model: 'deepseek-chat',
@@ -61,6 +77,13 @@ class ApprenticeDatabase extends Dexie {
   sessions!: EntityTable<StudySession, 'id'>;
   settings!: EntityTable<AppSettings, 'id'>;
   documents!: EntityTable<ReferenceDocument, 'id'>;
+  documentBlobs!: EntityTable<DocumentBlobRecord, 'documentId'>;
+  courses!: EntityTable<Course, 'id'>;
+  annotations!: EntityTable<StudyAnnotation, 'id'>;
+  captures!: EntityTable<StudyCapture, 'id'>;
+  reviewCards!: EntityTable<ReviewCard, 'id'>;
+  artifacts!: EntityTable<StudyArtifact, 'id'>;
+  homeMessages!: EntityTable<HomeChatMessage, 'id'>;
 
   constructor() {
     super('ElectronicApprenticeDB');
@@ -72,6 +95,29 @@ class ApprenticeDatabase extends Dexie {
       sessions: 'id, updatedAt, presetId',
       settings: 'id',
       documents: 'id, sessionId, createdAt',
+    });
+    this.version(3).stores({
+      sessions: 'id, updatedAt, presetId, courseId',
+      settings: 'id',
+      documents: 'id, sessionId, courseId, createdAt',
+      documentBlobs: 'documentId',
+      courses: 'id, updatedAt, category',
+      annotations: 'id, courseId, documentId, isTerm, createdAt',
+      captures: 'id, courseId, kind, createdAt',
+      reviewCards: 'id, courseId, nextReviewAt, sourceType',
+      artifacts: 'id, courseId, kind, updatedAt',
+    });
+    this.version(4).stores({
+      sessions: 'id, updatedAt, presetId, courseId',
+      settings: 'id',
+      documents: 'id, sessionId, courseId, createdAt',
+      documentBlobs: 'documentId',
+      courses: 'id, updatedAt, category',
+      annotations: 'id, courseId, documentId, isTerm, createdAt',
+      captures: 'id, courseId, kind, createdAt',
+      reviewCards: 'id, courseId, nextReviewAt, sourceType',
+      artifacts: 'id, courseId, kind, updatedAt',
+      homeMessages: 'id, timestamp',
     });
   }
 }

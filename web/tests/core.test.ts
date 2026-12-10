@@ -7,6 +7,8 @@ import {
   BrainExtractionPatchSchema,
   DemoSimulatorClient,
   OpenAICompatibleClient,
+  StudyAssistEngine,
+  StudyRouterEngine,
   appendMessage,
   applyExtractionPatch,
   buildApprenticeTeachMessages,
@@ -14,10 +16,14 @@ import {
   chunkDocumentSections,
   computeDocumentCoverage,
   createEmptyBrain,
+  createReviewCard,
   extractJsonObject,
+  findCrossCourseConnections,
   parseDocxArrayBuffer,
   resolveCompletionsUrl,
   retrieveRelevantExcerpts,
+  scheduleNextReview,
+  searchKnowledgeBase,
   serializeBrainForExam,
   traceRuleOrigins,
   verifyExamGroundedness,
@@ -26,6 +32,7 @@ import {
   type LLMClient,
   type ReferenceDocument,
 } from '../src/core/index.js';
+import { buildStarterCourseBundles } from '../src/presets/courses.js';
 
 describe('ApprenticeBrain reducer & traceability', () => {
   it('applies extraction patches, preserves flaws, and traces back to exact student messages', () => {
@@ -795,5 +802,152 @@ describe('ApprenticeEngine two-layer defense & retry flow', () => {
 
     expect(brain2.concepts[0].id).toBe('c1');
     expect(brain2.concepts[0].label).toBe('微分方程的阶与线性性');
+  });
+});
+
+describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist', () => {
+  it('discovers cross-course STEM links from Attention paper back to Calculus variance scaling', () => {
+    const bundles = buildStarterCourseBundles(1_700_000_000_000);
+    const pool = {
+      courses: bundles.map((b) => b.course),
+      documents: bundles.flatMap((b) => b.documents),
+      annotations: bundles.flatMap((b) => b.annotations),
+      captures: [],
+      sessions: [],
+    };
+
+    const paperDoc = pool.documents.find((d) => d.id === 'doc_starter_paper')!;
+    expect(paperDoc).toBeDefined();
+
+    const connections = findCrossCourseConnections(
+      'course_lang_attention',
+      paperDoc.id,
+      'dot product variance d_k softmax scaling 向量点积 方差缩放',
+      pool,
+      5
+    );
+
+    expect(connections.length).toBeGreaterThan(0);
+    expect(connections.some((m) => m.isCrossCourse && m.courseId === 'course_stem_calculus')).toBe(
+      true
+    );
+
+    const globalHits = searchKnowledgeBase('307 POST 重定向', pool, { topK: 5 });
+    expect(globalHits.some((m) => m.courseId === 'course_stem_csnet')).toBe(true);
+  });
+
+  it('schedules SM-2 spaced repetition intervals accurately across ratings', () => {
+    const t0 = 1_700_000_000_000;
+    const card = createReviewCard({
+      courseId: 'course_stem_calculus',
+      sourceType: 'brain_flaw',
+      sourceId: 'exam_1',
+      frontPrompt: '佩亚诺余项适用边界是什么？',
+      backReference: '仅用于局部极限，不能用于具体点定量误差估计',
+      dueNow: true,
+      now: t0,
+    });
+
+    const step1 = scheduleNextReview(card, 4, t0);
+    expect(step1.repetitions).toBe(1);
+    expect(step1.intervalDays).toBe(1);
+
+    const step2 = scheduleNextReview(step1, 5, t0 + 86_400_000);
+    expect(step2.repetitions).toBe(2);
+    expect(step2.intervalDays).toBe(3);
+
+    const lapsed = scheduleNextReview(step2, 1, t0 + 4 * 86_400_000);
+    expect(lapsed.repetitions).toBe(0);
+    expect(lapsed.intervalDays).toBe(1);
+  });
+
+  it('runs StudyAssistEngine for L1 hints and bilingual terminology in Demo mode', async () => {
+    const assist = new StudyAssistEngine(new DemoSimulatorClient());
+    const l1 = await assist.assistSelection({
+      courseName: '高等数学',
+      documentTitle: '泰勒公式讲义.md',
+      location: '第 2 节',
+      selectedText: '佩亚诺余项 o(x^n) 只刻画局部趋势',
+      mode: 'derivation_check',
+      helpLevel: 'L1',
+    });
+    expect(l1.contentMarkdown).toContain('L1');
+    expect(l1.selfCheckQuestion.length).toBeGreaterThan(5);
+
+    const bilingual = await assist.assistSelection({
+      courseName: '外文文献精读',
+      documentTitle: 'Attention.md',
+      location: '3.2.1',
+      selectedText: 'Scaled Dot-Product Attention divides by sqrt(d_k) before softmax',
+      mode: 'bilingual',
+      helpLevel: 'L2',
+    });
+    expect(bilingual.translation).toBeTruthy();
+    expect(bilingual.keyTerms.length).toBeGreaterThan(0);
+  });
+
+  it('routes natural language & attachments cleanly across course, reader, apprentice, and direct Q&A', async () => {
+    const bundles = buildStarterCourseBundles(1_700_000_000_000);
+    const courses = bundles.map((b) => b.course);
+    const documents = bundles.flatMap((b) => b.documents);
+    const router = new StudyRouterEngine(new DemoSimulatorClient());
+
+    const toApprentice = await router.route({
+      userText: '我想给小悟讲一下递归调用栈，帮我排雷',
+      attachedFiles: [],
+      courses,
+      documents,
+      sessions: [],
+      knowledgeHits: [],
+    });
+    expect(toApprentice.route).toBe('apprentice');
+    expect(toApprentice.autoNavigate).toBe(true);
+    expect(toApprentice.targetCourseId).toBe('course_stem_csnet');
+
+    const toReader = await router.route({
+      userText: '精读这份讲义',
+      attachedFiles: [{ fileName: '高等数学讲义.pdf', fileType: 'pdf', excerpt: '泰勒展开与佩亚诺余项' }],
+      courses,
+      documents,
+      sessions: [],
+      knowledgeHits: [],
+    });
+    expect(toReader.route).toBe('reader');
+    expect(toReader.autoNavigate).toBe(true);
+
+    const newCourse = await router.route({
+      userText: '新建课程：线性代数',
+      attachedFiles: [],
+      courses,
+      documents,
+      sessions: [],
+      knowledgeHits: [],
+    });
+    expect(newCourse.route).toBe('course');
+    expect(newCourse.newCourse?.name).toBe('线性代数');
+
+    const qa = await router.route({
+      userText: '为什么 Attention 要除以 sqrt(d_k)？',
+      attachedFiles: [],
+      courses,
+      documents,
+      sessions: [],
+      knowledgeHits: [],
+    });
+    expect(qa.route).toBe('none');
+    expect(qa.reply).toContain('sqrt{d_k}');
+
+    const enCourse = await router.route({
+      userText: 'Create course: Linear Algebra',
+      language: 'en',
+      attachedFiles: [],
+      courses,
+      documents,
+      sessions: [],
+      knowledgeHits: [],
+    });
+    expect(enCourse.route).toBe('course');
+    expect(enCourse.newCourse?.name).toBe('Linear Algebra');
+    expect(enCourse.actionLabel).toBe('Open Course');
   });
 });

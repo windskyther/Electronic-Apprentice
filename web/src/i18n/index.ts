@@ -185,10 +185,89 @@ export interface Translations {
   miniEmptyDefault: string;
   miniInputPlaceholder: string;
   miniSendTitle: string;
+  // ge-fēra Navigation & HomeChat
+  navChat: string;
+  navCourses: string;
+  navReader: string;
+  navApprentice: string;
+  homePlaceholder: string;
+  homeDropOverlay: string;
+  homeAttachTitle: string;
+  homeNewChat: string;
+  homeDismissReview: string;
+  reviewDrawerTitle: string;
+  reviewShowAnswer: string;
+  reviewAgain: string;
+  reviewGood: string;
+  reviewEasy: string;
+  reviewTeachApprentice: string;
+  reviewStartPrompt: (prompt: string) => string;
+  // CourseWorkspace
+  courseHeading: string;
+  courseNewBtn: string;
+  courseCreateTitle: string;
+  courseNamePlaceholder: string;
+  courseColorLabel: string;
+  courseCreateConfirm: string;
+  courseImportBtn: string;
+  courseImportEmptyBtn: string;
+  courseApprenticeBtn: string;
+  courseTabDocs: string;
+  courseTabNotes: string;
+  courseTabAnnotations: string;
+  courseTabApprentice: string;
+  courseReadBtn: string;
+  courseTestApprenticeBtn: string;
+  courseOnlyTerms: string;
+  courseTermBadge: string;
+  courseSourceLink: string;
+  courseNoteTitlePlaceholder: string;
+  courseNoteBodyPlaceholder: string;
+  courseSaveBtn: string;
+  courseEmptyDocs: string;
+  courseEmptyAnnotations: string;
+  courseEmptyNotes: string;
+  courseEmptySessions: string;
+  courseNewFreeTalk: string;
+  courseNewStructured: string;
+  courseDeleteTitle: string;
+  courseCategoryLabels: Record<'stem' | 'language' | 'humanities' | 'general', string>;
+  courseImportedToast: (count: number) => string;
+  // ReaderWorkspace
+  readerEmpty: string;
+  readerGoCourse: string;
+  readerLoadingPdf: string;
+  readerSelectPage: string;
+  readerNoPageText: string;
+  readerTabAssist: string;
+  readerTabLinks: string;
+  readerTabNotes: string;
+  readerLevelL1: string;
+  readerLevelL2: string;
+  readerLevelL3: string;
+  readerSelectionLabel: string;
+  readerClear: string;
+  readerSelectionPlaceholder: string;
+  readerQuestionPlaceholder: string;
+  readerExplainBtn: string;
+  readerDeriveBtn: string;
+  readerBilingualBtn: string;
+  readerSaveNoteBtn: string;
+  readerAddTermBtn: string;
+  readerNotePlaceholder: string;
+  readerTeachBtn: string;
+  readerEmptyLinks: string;
+  readerCrossCourseBadge: string;
+  readerSavedNoteToast: string;
+  readerSavedTermToast: string;
+  readerBackToSource: string;
+  examViewSourceBtn: string;
+  codeCopy: string;
+  codeCopied: string;
 }
 
 const zh: Translations = {
-  appTitle: 'Electronic Apprentice · 电子学生',
+  appTitle: 'ge-fēra',
   railTopics: '学习课题列表',
   railNewTopic: '新建课题',
   railChat: '听课对话',
@@ -384,10 +463,91 @@ const zh: Translations = {
   miniEmptyDefault: '随口聊点什么，直接开始…',
   miniInputPlaceholder: '输入对话…',
   miniSendTitle: '发送（Enter）',
+  navChat: '对话',
+  navCourses: '课程',
+  navReader: '精读',
+  navApprentice: '小悟',
+  homePlaceholder: '提问、记笔记，或拖入资料…',
+  homeDropOverlay: '松开添加资料',
+  homeAttachTitle: '上传资料',
+  homeNewChat: '新对话',
+  homeDismissReview: '隐藏此项',
+  reviewDrawerTitle: '复习',
+  reviewShowAnswer: '查看解析',
+  reviewAgain: '重来',
+  reviewGood: '记得',
+  reviewEasy: '牢记',
+  reviewTeachApprentice: '讲给小悟 →',
+  reviewStartPrompt: (p) => `我想复述巩固一下这道题：${p}`,
+  courseHeading: '课程',
+  courseNewBtn: '新建',
+  courseCreateTitle: '新建课程',
+  courseNamePlaceholder: '课程名称',
+  courseColorLabel: '颜色',
+  courseCreateConfirm: '创建',
+  courseImportBtn: '导入',
+  courseImportEmptyBtn: '导入 PDF / Word / Markdown',
+  courseApprenticeBtn: '电子学生',
+  courseTabDocs: '资料',
+  courseTabAnnotations: '批注',
+  courseTabNotes: '速记',
+  courseTabApprentice: '电子学生',
+  courseReadBtn: '精读',
+  courseTestApprenticeBtn: '考小悟',
+  courseOnlyTerms: '仅术语',
+  courseTermBadge: '术语',
+  courseSourceLink: '原文',
+  courseNoteTitlePlaceholder: '标题',
+  courseNoteBodyPlaceholder: '输入笔记或 LaTeX 公式…',
+  courseSaveBtn: '保存',
+  courseEmptyDocs: '暂无资料',
+  courseEmptyAnnotations: '暂无批注',
+  courseEmptyNotes: '暂无速记',
+  courseEmptySessions: '暂无课题',
+  courseNewFreeTalk: '+ 漫谈',
+  courseNewStructured: '+ 新建课题',
+  courseDeleteTitle: '删除',
+  courseCategoryLabels: {
+    stem: '理工',
+    language: '外文',
+    humanities: '人文',
+    general: '综合',
+  },
+  courseImportedToast: (count) => `已导入 ${count} 份资料`,
+  readerEmpty: '暂无资料',
+  readerGoCourse: '前往课程',
+  readerLoadingPdf: '加载中…',
+  readerSelectPage: '选中本页',
+  readerNoPageText: '本页无可提取文本',
+  readerTabAssist: '助学',
+  readerTabLinks: '关联',
+  readerTabNotes: '批注',
+  readerLevelL1: 'L1 提示',
+  readerLevelL2: 'L2 详解',
+  readerLevelL3: 'L3 考小悟',
+  readerSelectionLabel: '选段',
+  readerClear: '清空',
+  readerSelectionPlaceholder: '划选左侧文本，或直接粘贴…',
+  readerQuestionPlaceholder: '追问（可选）',
+  readerExplainBtn: '拆解',
+  readerDeriveBtn: '推导',
+  readerBilingualBtn: '双语',
+  readerSaveNoteBtn: '存批注',
+  readerAddTermBtn: '+ 术语',
+  readerNotePlaceholder: '批注…',
+  readerTeachBtn: '讲给小悟 →',
+  readerEmptyLinks: '暂无关联',
+  readerCrossCourseBadge: '跨课',
+  readerSavedNoteToast: '已存批注',
+  readerSavedTermToast: '已存术语',
+  readerBackToSource: '原文',
+  examViewSourceBtn: '查看原文 →',
+  codeCopy: '复制',
+  codeCopied: '已复制',
 };
 
 const en: Translations = {
-  appTitle: 'Electronic Apprentice',
+  appTitle: 'ge-fēra',
   railTopics: 'Study Topics',
   railNewTopic: 'New Topic',
   railChat: 'Teaching Chat',
@@ -583,6 +743,87 @@ const en: Translations = {
   miniEmptyDefault: 'Say anything to start…',
   miniInputPlaceholder: 'Message…',
   miniSendTitle: 'Send (Enter)',
+  navChat: 'Chat',
+  navCourses: 'Courses',
+  navReader: 'Read',
+  navApprentice: 'Tutor',
+  homePlaceholder: 'Ask, jot a note, or drop files…',
+  homeDropOverlay: 'Drop files to attach',
+  homeAttachTitle: 'Attach files',
+  homeNewChat: 'New Chat',
+  homeDismissReview: 'Dismiss',
+  reviewDrawerTitle: 'Review',
+  reviewShowAnswer: 'Show Answer',
+  reviewAgain: 'Again',
+  reviewGood: 'Good',
+  reviewEasy: 'Easy',
+  reviewTeachApprentice: 'Teach Student →',
+  reviewStartPrompt: (p) => `Let me review and explain this question in my own words: ${p}`,
+  courseHeading: 'Courses',
+  courseNewBtn: 'New',
+  courseCreateTitle: 'New Course',
+  courseNamePlaceholder: 'Course name',
+  courseColorLabel: 'Color',
+  courseCreateConfirm: 'Create',
+  courseImportBtn: 'Import',
+  courseImportEmptyBtn: 'Import PDF / Word / Markdown',
+  courseApprenticeBtn: 'AI Student',
+  courseTabDocs: 'Files',
+  courseTabAnnotations: 'Notes',
+  courseTabNotes: 'Quick',
+  courseTabApprentice: 'AI Student',
+  courseReadBtn: 'Read',
+  courseTestApprenticeBtn: 'Quiz',
+  courseOnlyTerms: 'Terms Only',
+  courseTermBadge: 'Term',
+  courseSourceLink: 'Source',
+  courseNoteTitlePlaceholder: 'Title',
+  courseNoteBodyPlaceholder: 'Write a note or LaTeX formula…',
+  courseSaveBtn: 'Save',
+  courseEmptyDocs: 'No files yet',
+  courseEmptyAnnotations: 'No notes yet',
+  courseEmptyNotes: 'No quick notes yet',
+  courseEmptySessions: 'No topics yet',
+  courseNewFreeTalk: '+ Free-Talk',
+  courseNewStructured: '+ New Topic',
+  courseDeleteTitle: 'Delete',
+  courseCategoryLabels: {
+    stem: 'STEM',
+    language: 'Lang',
+    humanities: 'Arts',
+    general: 'General',
+  },
+  courseImportedToast: (count) => `Imported ${count} file(s)`,
+  readerEmpty: 'No document open',
+  readerGoCourse: 'Go to Courses',
+  readerLoadingPdf: 'Loading…',
+  readerSelectPage: 'Select Page',
+  readerNoPageText: 'No selectable text on this page',
+  readerTabAssist: 'Assist',
+  readerTabLinks: 'Links',
+  readerTabNotes: 'Notes',
+  readerLevelL1: 'L1 Hint',
+  readerLevelL2: 'L2 Detail',
+  readerLevelL3: 'L3 Quiz',
+  readerSelectionLabel: 'Selection',
+  readerClear: 'Clear',
+  readerSelectionPlaceholder: 'Highlight text on the left, or paste here…',
+  readerQuestionPlaceholder: 'Follow-up (optional)',
+  readerExplainBtn: 'Explain',
+  readerDeriveBtn: 'Derive',
+  readerBilingualBtn: 'Bilingual',
+  readerSaveNoteBtn: 'Save',
+  readerAddTermBtn: '+ Term',
+  readerNotePlaceholder: 'Note…',
+  readerTeachBtn: 'Teach Student →',
+  readerEmptyLinks: 'No linked items',
+  readerCrossCourseBadge: 'Cross',
+  readerSavedNoteToast: 'Saved note',
+  readerSavedTermToast: 'Saved term',
+  readerBackToSource: 'Source',
+  examViewSourceBtn: 'View Source →',
+  codeCopy: 'Copy',
+  codeCopied: 'Copied',
 };
 
 const DICTIONARIES: Record<AppLanguage, Translations> = { zh, en };

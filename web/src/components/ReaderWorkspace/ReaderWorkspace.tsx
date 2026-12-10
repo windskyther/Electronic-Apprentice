@@ -1,0 +1,897 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  BookOpen,
+  Bookmark,
+  Brain,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  Languages,
+  Lightbulb,
+  Loader2,
+  Plus,
+  Sigma,
+  Sparkles,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {
+  findCrossCourseConnections,
+  type AssistMode,
+  type Course,
+  type HelpLevel,
+  type KnowledgeMatch,
+  type ReferenceDocument,
+  type StudyAnnotation,
+  type StudyAssistResult,
+  type StudyCapture,
+} from '@core/index.js';
+import { useI18n } from '../../i18n/index.js';
+import type { StudySession } from '../../store/db.js';
+import { RichStudyText } from '../RichText/RichStudyText.js';
+
+interface ReaderWorkspaceProps {
+  courses: Course[];
+  documents: ReferenceDocument[];
+  annotations: StudyAnnotation[];
+  captures: StudyCapture[];
+  sessions: StudySession[];
+  activeDocumentId: string | null;
+  targetLocation: string | null;
+  isAssisting: boolean;
+  isLaunchingApprentice: boolean;
+  getDocumentBlob: (documentId: string) => Promise<Blob | null>;
+  onSelectDocument: (documentId: string, location?: string | null) => void;
+  onBackToCourse: (courseId: string) => void;
+  onAssistSelection: (params: {
+    courseId: string;
+    documentId: string;
+    location: string;
+    selectedText: string;
+    surroundingContext?: string;
+    mode: AssistMode;
+    helpLevel: Exclude<HelpLevel, 'L3'>;
+    userQuestion?: string;
+  }) => Promise<StudyAssistResult>;
+  onAddAnnotation: (
+    params: Omit<StudyAnnotation, 'id' | 'createdAt' | 'updatedAt'> & { addToReview?: boolean }
+  ) => Promise<StudyAnnotation>;
+  onLaunchApprentice: (params: {
+    courseId: string;
+    documentId: string;
+    focusTitle?: string;
+    focusExcerpt?: string;
+    location?: string;
+  }) => Promise<void>;
+  onOpenSession: (sessionId: string) => void;
+}
+
+type SideTab = 'assist' | 'connections' | 'notes';
+
+let readerPdfJsPromise: Promise<typeof import('pdfjs-dist')> | null = null;
+
+async function getPdfJs() {
+  if (!readerPdfJsPromise) {
+    readerPdfJsPromise = (async () => {
+      const pdfjs = await import('pdfjs-dist');
+      const resolvedUrl =
+        typeof pdfWorkerUrl === 'string' && pdfWorkerUrl.length > 0
+          ? new URL(pdfWorkerUrl, window.location.href).href
+          : new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).href;
+      pdfjs.GlobalWorkerOptions.workerSrc = resolvedUrl;
+      return pdfjs;
+    })();
+  }
+  return readerPdfJsPromise;
+}
+
+export function ReaderWorkspace({
+  courses,
+  documents,
+  annotations,
+  captures,
+  sessions,
+  activeDocumentId,
+  targetLocation,
+  isAssisting,
+  isLaunchingApprentice,
+  getDocumentBlob,
+  onSelectDocument,
+  onBackToCourse,
+  onAssistSelection,
+  onAddAnnotation,
+  onLaunchApprentice,
+  onOpenSession,
+}: ReaderWorkspaceProps) {
+  const { lang, t } = useI18n();
+  const courseDocs = useMemo(
+    () => documents.filter((d) => d.sessionId === ''),
+    [documents]
+  );
+
+  const activeDoc =
+    documents.find((d) => d.id === activeDocumentId) ?? courseDocs[0] ?? documents[0] ?? null;
+  const activeCourse =
+    courses.find((c) => c.id === activeDoc?.courseId) ?? courses[0] ?? null;
+
+  const [sideTab, setSideTab] = useState<SideTab>('assist');
+  const [helpLevel, setHelpLevel] = useState<HelpLevel>('L1');
+  const [selectedText, setSelectedText] = useState('');
+  const [userQuestion, setUserQuestion] = useState('');
+  const [assistResult, setAssistResult] = useState<StudyAssistResult | null>(null);
+  const [assistError, setAssistError] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [savedToast, setSavedToast] = useState<string | null>(null);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [pdfPage, setPdfPage] = useState(1);
+  const [pdfTotalPages, setPdfTotalPages] = useState(1);
+  const [pdfScale, setPdfScale] = useState(1.2);
+  const [pdfHasBlob, setPdfHasBlob] = useState(false);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfRenderErr, setPdfRenderErr] = useState<string | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const pdfDocRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (!targetLocation) return;
+    const m = /(?:第\s*(\d+)\s*页|Page\s*(\d+))/i.exec(targetLocation);
+    const num = m?.[1] ?? m?.[2];
+    if (num) {
+      const p = Number.parseInt(num, 10);
+      if (Number.isFinite(p) && p >= 1) {
+        setPdfPage(p);
+      }
+    }
+  }, [targetLocation]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setAssistResult(null);
+    setAssistError(null);
+    setSelectedText('');
+    setPdfRenderErr(null);
+
+    if (!activeDoc || activeDoc.fileType !== 'pdf') {
+      pdfDocRef.current = null;
+      setPdfHasBlob(false);
+      return;
+    }
+
+    setPdfLoading(true);
+    void (async () => {
+      try {
+        const blob = await getDocumentBlob(activeDoc.id);
+        if (cancelled) return;
+        if (!blob) {
+          pdfDocRef.current = null;
+          setPdfHasBlob(false);
+          setPdfTotalPages(activeDoc.pageCount ?? Math.max(1, activeDoc.pageTexts?.length ?? 1));
+          return;
+        }
+        const pdfjs = await getPdfJs();
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const doc = await pdfjs.getDocument({ data: bytes }).promise;
+        if (cancelled) return;
+        pdfDocRef.current = doc;
+        setPdfHasBlob(true);
+        setPdfTotalPages(doc.numPages);
+        setPdfPage((prev) => Math.min(Math.max(1, prev), doc.numPages));
+      } catch (err) {
+        if (!cancelled) {
+          setPdfRenderErr(err instanceof Error ? err.message : 'PDF render failed');
+          setPdfHasBlob(false);
+        }
+      } finally {
+        if (!cancelled) setPdfLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeDoc?.id,
+    activeDoc?.fileType,
+    activeDoc?.pageCount,
+    activeDoc?.pageTexts?.length,
+    getDocumentBlob,
+  ]);
+
+  useEffect(() => {
+    if (!pdfHasBlob || !pdfDocRef.current || !canvasRef.current) return;
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const page = await pdfDocRef.current.getPage(pdfPage);
+        if (cancelled || !canvasRef.current) return;
+        const viewport = page.getViewport({ scale: pdfScale });
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const canvas = canvasRef.current;
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+      } catch {
+        // ignore cancelled transitions
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfHasBlob, pdfPage, pdfScale]);
+
+  const currentLocation = useMemo(() => {
+    if (!activeDoc) return lang === 'en' ? 'Body' : '正文';
+    if (activeDoc.fileType === 'pdf') return lang === 'en' ? `Page ${pdfPage}` : `第 ${pdfPage} 页`;
+    return targetLocation || activeDoc.outline?.[0]?.location || (lang === 'en' ? 'Body' : '正文');
+  }, [activeDoc, pdfPage, targetLocation, lang]);
+
+  const activePageText = useMemo(() => {
+    if (!activeDoc) return '';
+    if (activeDoc.fileType === 'pdf') {
+      const fromPage = activeDoc.pageTexts?.find((p) => p.page === pdfPage)?.text;
+      if (fromPage) return fromPage;
+      const fromChunks = activeDoc.chunks
+        .filter((c) => c.location.startsWith(`第 ${pdfPage} 页`))
+        .map((c) => c.text)
+        .join('\n\n');
+      return fromChunks || activeDoc.chunks[0]?.text || '';
+    }
+    return (
+      activeDoc.sourceMarkdown ||
+      activeDoc.chunks.map((c) => `## ${c.location}\n\n${c.text}`).join('\n\n')
+    );
+  }, [activeDoc, pdfPage]);
+
+  const crossCourseMatches = useMemo(() => {
+    if (!activeDoc || !activeCourse) return [];
+    const contextSource = selectedText.trim() || activePageText;
+    if (!contextSource.trim()) return [];
+    return findCrossCourseConnections(
+      activeCourse.id,
+      activeDoc.id,
+      contextSource,
+      {
+        courses,
+        documents: courseDocs.length > 0 ? courseDocs : documents,
+        annotations,
+        captures,
+        sessions,
+      },
+      6
+    );
+  }, [
+    activeDoc,
+    activeCourse,
+    selectedText,
+    activePageText,
+    courses,
+    courseDocs,
+    documents,
+    annotations,
+    captures,
+    sessions,
+  ]);
+
+  const docAnnotations = useMemo(
+    () => (activeDoc ? annotations.filter((a) => a.documentId === activeDoc.id) : []),
+    [annotations, activeDoc]
+  );
+
+  const captureBrowserSelection = useCallback(() => {
+    const sel = window.getSelection()?.toString().trim();
+    if (sel && sel.length >= 3) {
+      setSelectedText(sel.slice(0, 1200));
+    }
+  }, []);
+
+  const flashToast = (msg: string) => {
+    setSavedToast(msg);
+    setTimeout(() => setSavedToast(null), 2000);
+  };
+
+  const handleRunAssist = async (mode: AssistMode) => {
+    if (!activeDoc || !activeCourse) return;
+    const excerpt = selectedText.trim() || activePageText.slice(0, 700);
+    if (!excerpt) return;
+
+    if (helpLevel === 'L3') {
+      await onLaunchApprentice({
+        courseId: activeCourse.id,
+        documentId: activeDoc.id,
+        focusExcerpt: excerpt,
+        location: currentLocation,
+      });
+      return;
+    }
+
+    setAssistError(null);
+    setSideTab('assist');
+    try {
+      const res = await onAssistSelection({
+        courseId: activeCourse.id,
+        documentId: activeDoc.id,
+        location: currentLocation,
+        selectedText: excerpt,
+        surroundingContext: activePageText.slice(0, 1000),
+        mode,
+        helpLevel,
+        userQuestion: userQuestion.trim() || undefined,
+      });
+      setAssistResult(res);
+    } catch (err) {
+      setAssistError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSaveAnnotation = async (options: {
+    quote: string;
+    translation?: string;
+    explanation?: string;
+    note?: string;
+    isTerm?: boolean;
+    addToReview?: boolean;
+  }) => {
+    if (!activeDoc || !activeCourse || !options.quote.trim()) return;
+    await onAddAnnotation({
+      courseId: activeCourse.id,
+      documentId: activeDoc.id,
+      documentName: activeDoc.fileName,
+      location: currentLocation,
+      quote: options.quote.trim(),
+      translation: options.translation,
+      explanation: options.explanation,
+      note: (options.note ?? noteDraft).trim(),
+      kind: options.isTerm ? 'term' : 'note',
+      isTerm: Boolean(options.isTerm),
+      helpLevel,
+      addToReview: options.addToReview,
+    });
+    setNoteDraft('');
+    flashToast(options.isTerm ? t.readerSavedTermToast : t.readerSavedNoteToast);
+  };
+
+  const handleConnectionClick = (match: KnowledgeMatch) => {
+    if (match.documentId) {
+      onSelectDocument(match.documentId, match.location);
+    } else if (match.sessionId) {
+      onOpenSession(match.sessionId);
+    } else {
+      onBackToCourse(match.courseId);
+    }
+  };
+
+  if (!activeDoc || !activeCourse) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
+        <BookOpen className="h-8 w-8 text-[#a8a29e]" />
+        <div className="mt-2.5 text-sm font-semibold text-[#1c1917]">{t.readerEmpty}</div>
+        {courses[0] && (
+          <button
+            type="button"
+            onClick={() => onBackToCourse(courses[0].id)}
+            className="mt-3 rounded-full bg-[#1c1917] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#332e2b] cursor-pointer"
+          >
+            {t.readerGoCourse}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e7e0d9] bg-white/90 px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onBackToCourse(activeCourse.id)}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#57534e] hover:bg-[#f3eeea] hover:text-[#1c1917] cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{activeCourse.name.split('·')[0].trim()}</span>
+          </button>
+          <span className="text-[#d6cec6]">/</span>
+          <select
+            value={activeDoc.id}
+            onChange={(e) => onSelectDocument(e.target.value)}
+            className="max-w-[220px] truncate rounded-lg border border-[#e7e0d9] bg-[#faf6f2] px-2.5 py-1 text-xs font-semibold text-[#1c1917] focus:border-[#1c1917] focus:outline-none sm:max-w-[320px]"
+          >
+            {(courseDocs.length > 0 ? courseDocs : documents).map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.fileName}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {activeDoc.fileType === 'pdf' && (
+            <div className="flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-[#faf6f2] px-2 py-1 text-xs">
+              <button
+                type="button"
+                disabled={pdfPage <= 1}
+                onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
+                className="rounded p-0.5 text-[#44403c] hover:bg-white disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span className="px-1.5 font-mono text-[11px] font-medium text-[#1c1917]">
+                {pdfPage}/{pdfTotalPages}
+              </span>
+              <button
+                type="button"
+                disabled={pdfPage >= pdfTotalPages}
+                onClick={() => setPdfPage((p) => Math.min(pdfTotalPages, p + 1))}
+                className="rounded p-0.5 text-[#44403c] hover:bg-white disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+              {pdfHasBlob && (
+                <>
+                  <span className="mx-1 h-3 w-px bg-[#ded7cf]" />
+                  <button
+                    type="button"
+                    onClick={() => setPdfScale((s) => Math.max(0.7, Number((s - 0.15).toFixed(2))))}
+                    className="rounded p-0.5 text-[#44403c] hover:bg-white cursor-pointer"
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPdfScale((s) => Math.min(2.2, Number((s + 0.15).toFixed(2))))}
+                    className="rounded p-0.5 text-[#44403c] hover:bg-white cursor-pointer"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={isLaunchingApprentice}
+            onClick={() =>
+              void onLaunchApprentice({
+                courseId: activeCourse.id,
+                documentId: activeDoc.id,
+                focusExcerpt: selectedText.trim() || activePageText.slice(0, 700),
+                location: currentLocation,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#1c1917] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#332e2b] disabled:opacity-50 cursor-pointer"
+          >
+            {isLaunchingApprentice ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Brain className="h-3.5 w-3.5 text-amber-300" />
+            )}
+            {t.courseTestApprenticeBtn}
+          </button>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        <div
+          onMouseUp={captureBrowserSelection}
+          onTouchEnd={captureBrowserSelection}
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8"
+        >
+          <div className="mx-auto max-w-[760px] space-y-4">
+            {activeDoc.fileType === 'pdf' ? (
+              <div className="space-y-4">
+                {pdfLoading && (
+                  <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#e7e0d9] bg-white py-14 text-xs text-[#78716c]">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    {t.readerLoadingPdf}
+                  </div>
+                )}
+                {pdfRenderErr && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+                    {pdfRenderErr}
+                  </div>
+                )}
+                {pdfHasBlob && !pdfLoading && (
+                  <div className="flex justify-center overflow-x-auto rounded-2xl border border-[#e7e0d9] bg-[#ebe5de] p-3 sm:p-5">
+                    <canvas ref={canvasRef} className="rounded-lg bg-white shadow-md" />
+                  </div>
+                )}
+
+                <div className="rounded-2xl border border-[#e7e0d9] bg-white p-5 copilot-card-shadow">
+                  <div className="mb-2.5 flex items-center justify-between border-b border-[#f0eae4] pb-2">
+                    <span className="text-xs font-semibold text-[#1c1917]">{currentLocation}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedText(activePageText.slice(0, 900))}
+                      className="rounded-lg bg-[#f3eeea] px-2.5 py-1 text-[11px] font-medium text-[#1c1917] hover:bg-[#1c1917] hover:text-white cursor-pointer"
+                    >
+                      {t.readerSelectPage}
+                    </button>
+                  </div>
+                  <RichStudyText
+                    content={activePageText || t.readerNoPageText}
+                    className="text-[14px] text-[#292524]"
+                  />
+                </div>
+              </div>
+            ) : (
+              <article className="rounded-3xl border border-[#e7e0d9] bg-white px-6 py-7 copilot-card-shadow sm:px-9 sm:py-9">
+                <RichStudyText content={activePageText} className="text-[14.5px] text-[#292524]" />
+              </article>
+            )}
+          </div>
+        </div>
+
+        <aside className="flex max-h-[46vh] shrink-0 flex-col border-t border-[#e7e0d9] bg-[#f7f3ee] lg:max-h-none lg:w-[376px] lg:border-t-0 lg:border-l">
+          <div className="flex shrink-0 items-center gap-1 border-b border-[#e7e0d9] bg-white px-3 py-2">
+            {(
+              [
+                { id: 'assist', label: t.readerTabAssist, icon: Sparkles },
+                {
+                  id: 'connections',
+                  label: t.readerTabLinks,
+                  count: crossCourseMatches.length,
+                  icon: Compass,
+                },
+                {
+                  id: 'notes',
+                  label: t.readerTabNotes,
+                  count: docAnnotations.length,
+                  icon: Bookmark,
+                },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = sideTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSideTab(tab.id)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#1c1917] text-white'
+                      : 'text-[#57534e] hover:bg-[#f3eeea] hover:text-[#1c1917]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                  {'count' in tab && tab.count > 0 && (
+                    <span
+                      className={`font-mono text-[10px] ${
+                        active ? 'text-stone-300' : 'text-[#9b938b]'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {savedToast && (
+            <div className="mx-3 mt-2 flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800">
+              <Check className="h-3.5 w-3.5" />
+              {savedToast}
+            </div>
+          )}
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-3.5 space-y-3">
+            {sideTab === 'assist' && (
+              <>
+                <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#e7e0d9] bg-white p-1 copilot-card-shadow">
+                  {(
+                    [
+                      { id: 'L1', label: t.readerLevelL1 },
+                      { id: 'L2', label: t.readerLevelL2 },
+                      { id: 'L3', label: t.readerLevelL3 },
+                    ] as const
+                  ).map((lvl) => (
+                    <button
+                      key={lvl.id}
+                      type="button"
+                      onClick={() => setHelpLevel(lvl.id)}
+                      className={`rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                        helpLevel === lvl.id
+                          ? 'bg-[#1c1917] text-white'
+                          : 'text-[#57534e] hover:bg-[#f3eeea]'
+                      }`}
+                    >
+                      {lvl.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="rounded-2xl border border-[#e7e0d9] bg-white p-3 copilot-card-shadow space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-[#6e6760]">
+                    <span>{t.readerSelectionLabel}</span>
+                    {selectedText && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedText('')}
+                        className="text-[10.5px] text-[#9b938b] hover:text-[#1c1917] cursor-pointer"
+                      >
+                        {t.readerClear}
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={selectedText}
+                    onChange={(e) => setSelectedText(e.target.value)}
+                    placeholder={t.readerSelectionPlaceholder}
+                    className="w-full resize-none rounded-xl border border-[#e7e0d9] bg-[#faf6f2] p-2.5 text-xs leading-relaxed text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={userQuestion}
+                    onChange={(e) => setUserQuestion(e.target.value)}
+                    placeholder={t.readerQuestionPlaceholder}
+                    className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-2.5 py-1.5 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                  />
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isAssisting || isLaunchingApprentice}
+                      onClick={() => void handleRunAssist('explain')}
+                      className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#1c1917] px-2 py-2 text-[11px] font-medium text-white hover:bg-[#332e2b] disabled:opacity-50 cursor-pointer"
+                    >
+                      {isAssisting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Lightbulb className="h-3.5 w-3.5 text-amber-300" />
+                      )}
+                      {t.readerExplainBtn}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isAssisting || isLaunchingApprentice}
+                      onClick={() => void handleRunAssist('derivation_check')}
+                      className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#e7e0d9] bg-white px-2 py-2 text-[11px] font-medium text-[#1c1917] hover:border-[#1c1917] disabled:opacity-50 cursor-pointer"
+                    >
+                      <Sigma className="h-3.5 w-3.5 text-amber-700" />
+                      {t.readerDeriveBtn}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isAssisting || isLaunchingApprentice}
+                      onClick={() => void handleRunAssist('bilingual')}
+                      className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#e7e0d9] bg-white px-2 py-2 text-[11px] font-medium text-[#1c1917] hover:border-[#1c1917] disabled:opacity-50 cursor-pointer"
+                    >
+                      <Languages className="h-3.5 w-3.5 text-indigo-700" />
+                      {t.readerBilingualBtn}
+                    </button>
+                  </div>
+                </div>
+
+                {assistError && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    {assistError}
+                  </div>
+                )}
+
+                {assistResult && (
+                  <div className="animate-ea-fade-up rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded bg-amber-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-amber-900">
+                        {helpLevel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleSaveAnnotation({
+                            quote: selectedText.trim() || assistResult.summary,
+                            translation: assistResult.translation ?? undefined,
+                            explanation: assistResult.contentMarkdown,
+                            note: noteDraft,
+                            isTerm: false,
+                            addToReview: true,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#f3eeea] px-2.5 py-1 text-[10.5px] font-medium text-[#1c1917] hover:bg-[#1c1917] hover:text-white cursor-pointer"
+                      >
+                        <Bookmark className="h-3 w-3" />
+                        {t.readerSaveNoteBtn}
+                      </button>
+                    </div>
+
+                    <div className="text-xs font-semibold text-[#1c1917]">
+                      {assistResult.summary}
+                    </div>
+
+                    {assistResult.translation && (
+                      <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-3 text-xs leading-relaxed text-indigo-950">
+                        <RichStudyText content={assistResult.translation} compact />
+                      </div>
+                    )}
+
+                    <RichStudyText
+                      content={assistResult.contentMarkdown}
+                      compact
+                      className="text-xs text-[#3f3a36]"
+                    />
+
+                    {assistResult.keyTerms.length > 0 && (
+                      <div className="space-y-1.5 border-t border-[#f0eae4] pt-2.5">
+                        {assistResult.keyTerms.map((term, idx) => (
+                          <div
+                            key={idx}
+                            className="flex items-start justify-between gap-2 rounded-xl bg-[#faf6f2] p-2.5 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[#1c1917]">
+                                {term.term}
+                                {term.translation ? ` · ${term.translation}` : ''}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-[#6e6760]">
+                                {term.definition}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleSaveAnnotation({
+                                  quote: term.term,
+                                  translation: term.translation,
+                                  explanation: term.definition,
+                                  note: '',
+                                  isTerm: true,
+                                  addToReview: true,
+                                })
+                              }
+                              className="shrink-0 rounded-lg border border-[#e7e0d9] bg-white px-2 py-1 text-[10.5px] font-medium text-[#1c1917] hover:border-[#1c1917] cursor-pointer"
+                            >
+                              {t.readerAddTermBtn}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="rounded-xl bg-[#1c1917] p-3 text-white">
+                      <p className="text-xs leading-relaxed text-stone-200">
+                        {assistResult.selfCheckQuestion}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={isLaunchingApprentice}
+                        onClick={() =>
+                          void onLaunchApprentice({
+                            courseId: activeCourse.id,
+                            documentId: activeDoc.id,
+                            focusExcerpt: `${selectedText.trim() || activePageText.slice(0, 500)}\n${assistResult.selfCheckQuestion}`,
+                            location: currentLocation,
+                          })
+                        }
+                        className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1c1917] hover:bg-amber-50 cursor-pointer"
+                      >
+                        <Brain className="h-3.5 w-3.5" />
+                        {t.readerTeachBtn}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {selectedText.trim() && (
+                  <div className="rounded-2xl border border-[#e7e0d9] bg-white p-3 copilot-card-shadow space-y-2">
+                    <input
+                      type="text"
+                      value={noteDraft}
+                      onChange={(e) => setNoteDraft(e.target.value)}
+                      placeholder={t.readerNotePlaceholder}
+                      className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-2.5 py-1.5 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleSaveAnnotation({
+                          quote: selectedText,
+                          note: noteDraft,
+                          isTerm: false,
+                          addToReview: false,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#e7e0d9] bg-[#faf6f2] px-3 py-1.5 text-[11px] font-medium text-[#1c1917] hover:border-[#1c1917] hover:bg-white cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" />
+                      {t.readerSaveNoteBtn}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {sideTab === 'connections' && (
+              <div className="space-y-2.5">
+                {crossCourseMatches.length === 0 ? (
+                  <div className="rounded-2xl border border-[#e7e0d9] bg-white p-6 text-center text-xs text-[#9b938b]">
+                    {t.readerEmptyLinks}
+                  </div>
+                ) : (
+                  crossCourseMatches.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleConnectionClick(m)}
+                      className="w-full rounded-2xl border border-[#e7e0d9] bg-white p-3.5 text-left copilot-card-shadow transition-all hover:border-[#1c1917] cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {m.isCrossCourse && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                              {t.readerCrossCourseBadge}
+                            </span>
+                          )}
+                          <span className="rounded bg-[#f3eeea] px-1.5 py-0.5 text-[10px] font-medium text-[#44403c]">
+                            {m.courseName.split('·')[0].trim()}
+                          </span>
+                        </div>
+                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#9b938b]" />
+                      </div>
+                      <div className="mt-1.5 text-xs font-semibold text-[#1c1917]">{m.title}</div>
+                      <p className="mt-1 line-clamp-3 text-[11.5px] leading-relaxed text-[#57534e]">
+                        {m.snippet}
+                      </p>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+
+            {sideTab === 'notes' && (
+              <div className="space-y-2.5">
+                {docAnnotations.length === 0 ? (
+                  <div className="rounded-2xl border border-[#e7e0d9] bg-white p-6 text-center text-xs text-[#9b938b]">
+                    {t.courseEmptyAnnotations}
+                  </div>
+                ) : (
+                  docAnnotations.map((ann) => (
+                    <div
+                      key={ann.id}
+                      className="rounded-2xl border border-[#e7e0d9] bg-white p-3.5 copilot-card-shadow space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-[10.5px] text-[#9b938b]">
+                        <span>{ann.location}</span>
+                        {ann.isTerm && (
+                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-800">
+                            {t.courseTermBadge}
+                          </span>
+                        )}
+                      </div>
+                      <div className="border-l-2 border-[#1c1917] pl-2.5 text-xs font-medium text-[#1c1917]">
+                        {ann.quote}
+                      </div>
+                      {ann.translation && (
+                        <div className="text-[11.5px] text-indigo-900">{ann.translation}</div>
+                      )}
+                      {ann.note && (
+                        <div className="rounded-lg bg-amber-50/80 px-2.5 py-1 text-[11px] text-amber-950">
+                          {ann.note}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

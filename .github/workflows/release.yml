@@ -51,7 +51,7 @@ jobs:
         with:
           projectPath: desktop
           tagName: v__VERSION__
-          releaseName: 'Electronic Apprentice v__VERSION__'
-          releaseBody: 'Windows 轻量化桌面安装包（NSIS .exe / .msi），支持原生无跨域调用与置顶伴学迷你窗。'
+          releaseName: 'ge-fēra v__VERSION__'
+          releaseBody: 'ge-fēra Windows 桌面安装包（NSIS .exe / .msi），内置课程知识库、KaTeX 公式精读、AI 自动路由与电子学生排雷引擎。'
           releaseDraft: true
           prerelease: false
