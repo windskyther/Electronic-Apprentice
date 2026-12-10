@@ -32,10 +32,11 @@ npm install
 ```bash
 npm run dev:web       # 启动本地 Web 开发服务
 npm run build:web     # 构建生产静态包（输出至 web/dist）
+npm run typecheck     # 运行 TypeScript 类型检查
 npm test              # 运行核心引擎单元测试
 ```
 
-打开浏览器即可直接使用（左下角设置支持切换 **真实大模型 API** / **本地 Ollama** / **免 Key 演示模式**）。
+打开浏览器即可直接使用（左下角设置支持切换 **真实大模型 API** / **本地 Ollama** / **免 Key 演示模式**；环境变量配置可参考根目录 `.env.example`）。
 
 ### Windows 桌面版（`desktop/`）
 
@@ -57,12 +58,16 @@ Electronic-Apprentice/
 │   ├── src/
 │   │   ├── core/       # 显式大脑引擎、Grounded CoT 校验器与高兼容 LLM 客户端
 │   │   ├── components/ # 对话区、可拖拽脑图谱、考场诊断、半透明伴学小窗
+│   │   ├── i18n/       # 中英双语界面国际化文案
 │   │   ├── presets/    # 内置示例副本与三档前置知识图谱
 │   │   ├── store/      # Zustand 状态管理 + 本机 IndexedDB + 跨窗口实时同步
 │   │   └── platform/   # Web / Desktop 运行时桥接层
 │   └── tests/          # 核心引擎单元测试
 ├── desktop/            # Windows 桌面端（Tauri 2 Rust 壳层、原生 HTTP 与独立悬浮窗）
 │   └── src-tauri/
+├── docs/               # 架构设计、项目规划与演示脚本
+├── eval/               # 防知识泄漏与 Grounded CoT 评测用例与脚本
+├── .env.example        # OpenAI 兼容 API / Ollama 环境变量示例
 └── package.json        # 根目录统一依赖与快捷脚本
 ```
 
