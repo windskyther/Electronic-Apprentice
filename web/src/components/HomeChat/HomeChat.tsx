@@ -50,6 +50,7 @@ interface HomeChatProps {
   reviewCards: ReviewCard[];
   dismissedReviewIds: string[];
   isRouting: boolean;
+  streamingReply?: string;
   onSend: (
     text: string,
     files: ParsedDocumentWithBinary[],
@@ -87,6 +88,7 @@ export function HomeChat({
   reviewCards,
   dismissedReviewIds,
   isRouting,
+  streamingReply = '',
   onSend,
   onClearMessages,
   onTriggerAction,
@@ -126,9 +128,9 @@ export function HomeChat({
 
   useEffect(() => {
     if (messages.length > 0 || isRouting) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      bottomRef.current?.scrollIntoView({ behavior: streamingReply ? 'auto' : 'smooth' });
     }
-  }, [messages.length, isRouting]);
+  }, [messages.length, isRouting, streamingReply]);
 
   const closeReviewDrawer = (afterClose?: () => void) => {
     if (!activeReviewId || isClosingDrawer) return;
@@ -735,15 +737,23 @@ export function HomeChat({
             );
           })}
 
-          {isRouting && (
-            <div className="animate-ea-fade-up flex items-center gap-1.5 pl-0.5">
-              <div className="flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1.5">
-                <span className="ea-dot-1 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
-                <span className="ea-dot-2 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
-                <span className="ea-dot-3 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+          {isRouting &&
+            (streamingReply ? (
+              <div className="space-y-1.5">
+                <div className="text-[15px] leading-[1.75] text-[#292524]">
+                  <RichStudyText content={streamingReply} compact />
+                </div>
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#1c1917]/60 animate-pulse" />
               </div>
-            </div>
-          )}
+            ) : (
+              <div className="animate-ea-fade-up flex items-center gap-1.5 pl-0.5">
+                <div className="flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1.5">
+                  <span className="ea-dot-1 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                  <span className="ea-dot-2 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                  <span className="ea-dot-3 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                </div>
+              </div>
+            ))}
 
           <div ref={bottomRef} />
         </div>

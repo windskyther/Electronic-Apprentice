@@ -75,7 +75,11 @@ export class ApprenticeEngine {
    * 2. Run Extractor -> patch ApprenticeBrain (preserving flaws & gaps)
    * 3. Run Apprentice (Teach mode) -> generate literal paraphrase & follow-up question
    */
-  async teach(brain: ApprenticeBrain, studentText: string): Promise<TeachTurnResult> {
+  async teach(
+    brain: ApprenticeBrain,
+    studentText: string,
+    options?: { onReplyStream?: (partialReply: string) => void }
+  ): Promise<TeachTurnResult> {
     const step1 = appendMessage(brain, 'student', studentText);
 
     const extractMessages = buildExtractorMessages(step1.brain, studentText);
@@ -96,6 +100,8 @@ export class ApprenticeEngine {
     );
     const apprenticeReply = await this.llm.completeJson(teachMessages, ApprenticeChatReplySchema, {
       temperature: patchedBrain.sessionMode === 'freetalk' ? 0.8 : 0.7,
+      streamField: options?.onReplyStream ? 'reply' : undefined,
+      onStreamText: options?.onReplyStream,
     });
 
     const openGaps = patchedBrain.gaps.filter((g) => !g.resolved);

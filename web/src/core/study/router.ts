@@ -199,7 +199,7 @@ export function buildHomeRouterMessages(ctx: HomeRouteContext): ChatMessage[] {
 - 只允许引用下方列表中真实存在的 targetCourseId / targetDocumentId / targetSessionId，严禁编造 ID。
 - 回复 reply 必须简洁凝练，不要说废话或自我吹嘘。
 
-请严格输出合法 JSON：
+请严格输出合法 JSON（务必把 "reply" 放在第一个字段）：
 {
   "reply": "给用户的简洁回复（支持 Markdown / LaTeX）",
   "route": "none | course | reader | apprentice",
@@ -248,10 +248,15 @@ export class StudyRouterEngine {
     this.llm = llm;
   }
 
-  async route(ctx: HomeRouteContext): Promise<HomeRouteDecision> {
+  async route(
+    ctx: HomeRouteContext,
+    options?: { onReplyStream?: (partialReply: string) => void }
+  ): Promise<HomeRouteDecision> {
     const messages = buildHomeRouterMessages(ctx);
     return this.llm.completeJson(messages, HomeRouteDecisionSchema, {
       temperature: 0.2,
+      streamField: options?.onReplyStream ? 'reply' : undefined,
+      onStreamText: options?.onReplyStream,
     });
   }
 }

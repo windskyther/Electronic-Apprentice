@@ -20,6 +20,7 @@ import {
   createEmptyBrain,
   createReviewCard,
   extractJsonObject,
+  extractStreamingJsonStringField,
   findCrossCourseConnections,
   getMessageText,
   parseDocxArrayBuffer,
@@ -1035,5 +1036,87 @@ describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist
       language: 'zh',
     });
     expect(requestedModels[0]).toBe('qwen-vl-max');
+  });
+
+  it('streams JSON reply field incrementally over SSE while suppressing <think> tags and handling split escapes', async () => {
+    // 1. Direct incremental JSON string field extractor edge cases
+    expect(extractStreamingJsonStringField('<think>思考中 {"reply":"leak"}', 'reply')).toBeNull();
+    expect(
+      extractStreamingJsonStringField(
+        '<think>ok</think>{"reply": "第一行\\n代码：```py\\ndef f(x):\\n    return x + 1\\n```\\',
+        'reply'
+      )
+    ).toBe('第一行\n代码：```py\ndef f(x):\n    return x + 1\n```');
+
+    // 2. Real ReadableStream SSE chunks through OpenAICompatibleClient + StudyRouterEngine
+    const sseChunks = [
+      'data: {"choices":[{"delta":{"content":"{\\"reply\\": \\"你"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"好\\\\n`x^2`"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"\\", \\"route\\": \\"none\\", \\"autoNavigate\\": false}"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    let sawStreamTrue = false;
+    const mockFetch: typeof fetch = async (_url, init) => {
+      const parsedBody = JSON.parse(String(init?.body ?? '{}')) as { stream?: boolean };
+      sawStreamTrue = parsedBody.stream === true;
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const frame of sseChunks) {
+            controller.enqueue(encoder.encode(frame));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    };
+
+    const client = new OpenAICompatibleClient({
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'sk-test',
+      model: 'deepseek-chat',
+      fetchImpl: mockFetch,
+    });
+
+    const partials: string[] = [];
+    const router = new StudyRouterEngine(client);
+    const decision = await router.route(
+      {
+        userText: '测试流式',
+        attachedFiles: [],
+        courses: [],
+        documents: [],
+        sessions: [],
+        knowledgeHits: [],
+      },
+      { onReplyStream: (p) => partials.push(p) }
+    );
+
+    expect(sawStreamTrue).toBe(true);
+    expect(partials.length).toBeGreaterThanOrEqual(2);
+    expect(partials[0]).toBe('你');
+    expect(partials[partials.length - 1]).toBe('你好\n`x^2`');
+    expect(decision.reply).toBe('你好\n`x^2`');
+    expect(decision.route).toBe('none');
+
+    // 3. DemoSimulatorClient also emits incremental streaming chunks
+    const demoPartials: string[] = [];
+    const demoRouter = new StudyRouterEngine(new DemoSimulatorClient());
+    const demoRes = await demoRouter.route(
+      {
+        userText: '为什么 Attention 要除以 sqrt(d_k)？',
+        attachedFiles: [],
+        courses: [],
+        documents: [],
+        sessions: [],
+        knowledgeHits: [],
+      },
+      { onReplyStream: (p) => demoPartials.push(p) }
+    );
+    expect(demoPartials.length).toBeGreaterThan(2);
+    expect(demoPartials[demoPartials.length - 1]).toBe(demoRes.reply);
   });
 });

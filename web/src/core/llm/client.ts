@@ -14,6 +14,10 @@ export interface LLMConfig {
 export interface CompleteJsonOptions {
   temperature?: number;
   maxRetries?: number;
+  /** Optional top-level JSON string field (e.g. "reply") to stream live while generating */
+  streamField?: string;
+  /** Invoked with the incrementally decoded string value of `streamField` */
+  onStreamText?: (partialText: string) => void;
 }
 
 export interface LLMClient {
@@ -154,6 +158,135 @@ function scanBalancedJsonObjects(text: string): string[] {
   }
 
   return results;
+}
+
+/**
+ * Incrementally extracts and unescapes a top-level JSON string field (e.g. "reply")
+ * from a partially streamed LLM response without leaking `<think>` reasoning or JSON syntax.
+ */
+export function extractStreamingJsonStringField(raw: string, fieldName: string): string | null {
+  // Remove completed reasoning blocks first
+  const withoutClosedThinking = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, '')
+    .replace(/<thought>[\s\S]*?<\/thought>/gi, '');
+
+  // If the model is currently inside an unclosed reasoning tag, wait until reasoning finishes
+  if (/<(?:think|reasoning|thought)>/i.test(withoutClosedThinking)) {
+    return null;
+  }
+
+  const startBrace = withoutClosedThinking.indexOf('{');
+  if (startBrace === -1) return null;
+
+  const s = withoutClosedThinking;
+  const len = s.length;
+  let i = startBrace;
+  let depth = 0;
+
+  const skipWs = () => {
+    while (i < len && /\s/.test(s[i])) i += 1;
+  };
+
+  const readJsonString = (): { value: string; complete: boolean } => {
+    // Expect s[i] === '"'
+    i += 1;
+    let out = '';
+    while (i < len) {
+      const ch = s[i];
+      if (ch === '"') {
+        i += 1;
+        return { value: out, complete: true };
+      }
+      if (ch === '\\') {
+        if (i + 1 >= len) {
+          // Trailing escape split across chunks: pause right before it
+          return { value: out, complete: false };
+        }
+        const next = s[i + 1];
+        if (next === 'n') {
+          out += '\n';
+          i += 2;
+        } else if (next === 'r') {
+          i += 2;
+        } else if (next === 't') {
+          out += '\t';
+          i += 2;
+        } else if (next === '"' || next === '\\' || next === '/') {
+          out += next;
+          i += 2;
+        } else if (next === 'b') {
+          out += '\b';
+          i += 2;
+        } else if (next === 'f') {
+          out += '\f';
+          i += 2;
+        } else if (next === 'u') {
+          if (i + 5 >= len) {
+            return { value: out, complete: false };
+          }
+          const hex = s.slice(i + 2, i + 6);
+          const code = Number.parseInt(hex, 16);
+          if (!Number.isNaN(code)) {
+            out += String.fromCharCode(code);
+          }
+          i += 6;
+        } else {
+          out += next;
+          i += 2;
+        }
+      } else {
+        out += ch;
+        i += 1;
+      }
+    }
+    return { value: out, complete: false };
+  };
+
+  while (i < len) {
+    skipWs();
+    if (i >= len) break;
+    const ch = s[i];
+
+    if (ch === '{') {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '}') {
+      depth -= 1;
+      i += 1;
+      if (depth <= 0) break;
+      continue;
+    }
+
+    if (depth === 1 && ch === '"') {
+      const key = readJsonString();
+      if (!key.complete) return null;
+      skipWs();
+      if (i < len && s[i] === ':') {
+        i += 1;
+        skipWs();
+        if (key.value === fieldName) {
+          if (i < len && s[i] === '"') {
+            const val = readJsonString();
+            return val.value;
+          }
+          return null;
+        }
+      }
+      continue;
+    }
+
+    // Skip over strings at deeper levels or non-matching values safely
+    if (ch === '"') {
+      readJsonString();
+      continue;
+    }
+    i += 1;
+  }
+
+  return null;
 }
 
 /**
@@ -371,6 +504,133 @@ export class OpenAICompatibleClient implements LLMClient {
     return extractResponseContent(text);
   }
 
+  private async requestRawStream(
+    messages: ChatMessage[],
+    temperature: number,
+    useJsonMode: boolean,
+    onRawUpdate: (assembled: string) => void
+  ): Promise<string> {
+    const fetchFn = this.config.fetchImpl ?? globalThis.fetch;
+    const url = resolveCompletionsUrl(this.config.baseUrl);
+
+    const hasImage = messages.some(
+      (m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url')
+    );
+    const effectiveModel =
+      hasImage && this.config.visionModel?.trim()
+        ? this.config.visionModel.trim()
+        : this.config.model;
+
+    const body: Record<string, unknown> = {
+      model: effectiveModel,
+      messages,
+      temperature,
+      stream: true,
+    };
+    if (useJsonMode) {
+      body.response_format = { type: 'json_object' };
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream, application/json',
+    };
+    const key = this.config.apiKey.trim();
+    headers.Authorization = key ? `Bearer ${key}` : 'Bearer ollama';
+
+    const res = await fetchFn(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      if (useJsonMode && (res.status === 400 || res.status === 422 || res.status === 500)) {
+        return this.requestRawStream(messages, temperature, false, onRawUpdate);
+      }
+      throw new Error(`LLM API 请求失败 (${res.status}): ${errText.slice(0, 300)}`);
+    }
+
+    if (!res.body || typeof res.body.getReader !== 'function') {
+      const fullText = await res.text();
+      const extracted = extractResponseContent(fullText);
+      onRawUpdate(extracted);
+      return extracted;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let rawBody = '';
+    let pendingLine = '';
+    let sseAssembled = '';
+    let sseReasoning = '';
+
+    const consumeLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      try {
+        const chunk = JSON.parse(payload) as ChatCompletionResponse;
+        if (chunk.error?.message) {
+          throw new Error(`模型接口报错：${chunk.error.message}`);
+        }
+        const choice = chunk.choices?.[0];
+        const deltaText =
+          choice?.delta?.content ??
+          (typeof choice?.message?.content === 'string' ? choice.message.content : null) ??
+          choice?.text;
+        if (deltaText) {
+          sseAssembled += deltaText;
+          onRawUpdate(sseAssembled);
+        }
+        const r = choice?.delta?.reasoning_content ?? choice?.message?.reasoning_content;
+        if (r) sseReasoning += r;
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith('模型接口报错：')) {
+          throw err;
+        }
+        // ignore partial/heartbeat SSE frame
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const textChunk = decoder.decode(value, { stream: true });
+        rawBody += textChunk;
+        pendingLine += textChunk;
+        const lines = pendingLine.split(/\r?\n/);
+        pendingLine = lines.pop() ?? '';
+        for (const line of lines) {
+          consumeLine(line);
+        }
+      }
+      const tail = decoder.decode();
+      if (tail) {
+        rawBody += tail;
+        pendingLine += tail;
+      }
+      if (pendingLine.trim()) {
+        consumeLine(pendingLine);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (sseAssembled.trim()) {
+      return sseAssembled;
+    }
+    if (sseReasoning.trim()) {
+      return sseReasoning;
+    }
+    const fallback = extractResponseContent(rawBody);
+    onRawUpdate(fallback);
+    return fallback;
+  }
+
   async completeJson<T>(
     messages: ChatMessage[],
     schema: z.ZodType<T, z.ZodTypeDef, unknown>,
@@ -378,6 +638,7 @@ export class OpenAICompatibleClient implements LLMClient {
   ): Promise<T> {
     const temperature = options.temperature ?? this.config.temperature ?? 0.2;
     const maxRetries = options.maxRetries ?? 2;
+    const shouldStream = Boolean(options.streamField && options.onStreamText);
 
     let workingMessages = [...messages];
     let lastError: unknown;
@@ -386,8 +647,21 @@ export class OpenAICompatibleClient implements LLMClient {
       // Use json_object mode on attempt 0; disable on retry in case the endpoint dislikes json_object
       const useJsonMode = attempt === 0;
       let raw = '';
+      let lastEmitted = '';
       try {
-        raw = await this.requestRaw(workingMessages, temperature, useJsonMode);
+        if (shouldStream && options.streamField && options.onStreamText) {
+          const field = options.streamField;
+          const emit = options.onStreamText;
+          raw = await this.requestRawStream(workingMessages, temperature, useJsonMode, (assembled) => {
+            const partial = extractStreamingJsonStringField(assembled, field);
+            if (partial !== null && partial !== lastEmitted) {
+              lastEmitted = partial;
+              emit(partial);
+            }
+          });
+        } else {
+          raw = await this.requestRaw(workingMessages, temperature, useJsonMode);
+        }
         const json = extractJsonObject(raw);
         const result = schema.safeParse(json);
         if (result.success) {

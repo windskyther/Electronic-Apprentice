@@ -52,6 +52,7 @@ interface ChatPanelProps {
   gaps: KnowledgeGap[];
   draftText: string;
   isTeaching: boolean;
+  streamingReply?: string;
   highlightedMessageId: string | null;
   starterPrompts: QuickPromptChip[];
   brainPanelOpen: boolean;
@@ -77,6 +78,7 @@ export function ChatPanel({
   gaps,
   draftText,
   isTeaching,
+  streamingReply = '',
   highlightedMessageId,
   starterPrompts,
   brainPanelOpen,
@@ -158,13 +160,13 @@ export function ChatPanel({
   useEffect(() => {
     const grewInSameSession =
       prevSessionRef.current === sessionId &&
-      (messages.length > prevMsgCountRef.current || isTeaching);
+      (messages.length > prevMsgCountRef.current || isTeaching || Boolean(streamingReply));
     prevMsgCountRef.current = messages.length;
 
     if (grewInSameSession && !highlightedMessageId) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      bottomRef.current?.scrollIntoView({ behavior: streamingReply ? 'auto' : 'smooth' });
     }
-  }, [sessionId, messages.length, isTeaching, highlightedMessageId]);
+  }, [sessionId, messages.length, isTeaching, streamingReply, highlightedMessageId]);
 
   const toggleVoice = () => {
     if (isListening) {
@@ -630,20 +632,32 @@ export function ChatPanel({
             );
           })}
 
-          {isTeaching && (
-            <div className="animate-ea-fade-up flex items-center gap-2.5 pl-1 text-xs text-[#78716c]">
-              <div className="flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1.5">
-                <span className="ea-dot-1 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
-                <span className="ea-dot-2 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
-                <span className="ea-dot-3 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+          {isTeaching &&
+            (streamingReply ? (
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <ApprenticeMark emotion={emotion} stage={knowledgeStage} size={26} />
+                  <span className="text-xs font-semibold text-[#1c1917]">{apprenticeName}</span>
+                </div>
+                <div className="pl-8 space-y-1.5 text-[15px] leading-[1.75] text-[#292524]">
+                  <RichStudyText content={streamingReply} compact />
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#1c1917]/60 animate-pulse" />
+                </div>
               </div>
-              <span>
-                {isFreeTalk
-                  ? t.chatThinkingFreeTalk(apprenticeName)
-                  : t.chatThinkingStructured(apprenticeName)}
-              </span>
-            </div>
-          )}
+            ) : (
+              <div className="animate-ea-fade-up flex items-center gap-2.5 pl-1 text-xs text-[#78716c]">
+                <div className="flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1.5">
+                  <span className="ea-dot-1 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                  <span className="ea-dot-2 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                  <span className="ea-dot-3 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                </div>
+                <span>
+                  {isFreeTalk
+                    ? t.chatThinkingFreeTalk(apprenticeName)
+                    : t.chatThinkingStructured(apprenticeName)}
+                </span>
+              </div>
+            ))}
 
           <div ref={bottomRef} />
         </div>

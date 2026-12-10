@@ -32,40 +32,49 @@ function renderKatexHtml(expr: string, displayMode: boolean): string {
   }
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+interface CodeToken {
+  type: 'plain' | 'comment' | 'string' | 'keyword' | 'number';
+  value: string;
 }
 
-const CODE_KEYWORDS =
-  /\b(def|return|if|elif|else|for|while|in|raise|import|from|as|class|try|except|with|None|True|False|const|let|var|function|async|await|type|interface|export|int|float|double|void|char|bool|struct|public|private|static|new|null|true|false|SELECT|FROM|WHERE|JOIN|GROUP BY|ORDER BY)\b/g;
+const CODE_TOKEN_REGEX =
+  /(\/\/.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|#(?:(?!(?:include|define|ifdef|ifndef|endif|pragma)\b).*)$|\b(?:def|return|if|elif|else|for|while|in|raise|import|from|as|class|try|except|finally|with|lambda|yield|pass|break|continue|and|or|not|is|None|True|False|const|let|var|function|async|await|type|interface|export|default|switch|case|throw|catch|int|float|double|void|char|bool|long|short|unsigned|struct|enum|public|private|protected|static|final|new|this|self|null|undefined|true|false|fn|mut|pub|impl|match|use|SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|ON|GROUP|BY|ORDER|LIMIT|INSERT|INTO|VALUES|UPDATE|SET|DELETE)\b|\b\d+(?:\.\d+)?\b)/g;
 
-function highlightCodeLine(line: string): string {
-  const escaped = escapeHtml(line);
-  // Separate single-line comments (# or //)
-  const commentIdx = (() => {
-    const hashIdx = escaped.indexOf('#');
-    const slashIdx = escaped.indexOf('//');
-    if (hashIdx === -1) return slashIdx;
-    if (slashIdx === -1) return hashIdx;
-    return Math.min(hashIdx, slashIdx);
-  })();
+const TOKEN_CLASS: Record<CodeToken['type'], string> = {
+  plain: '',
+  comment: 'text-stone-400 italic',
+  string: 'text-emerald-300',
+  keyword: 'text-amber-300 font-medium',
+  number: 'text-sky-300',
+};
 
-  const codePart = commentIdx >= 0 ? escaped.slice(0, commentIdx) : escaped;
-  const commentPart = commentIdx >= 0 ? escaped.slice(commentIdx) : '';
+function tokenizeCodeLine(line: string): CodeToken[] {
+  const tokens: CodeToken[] = [];
+  CODE_TOKEN_REGEX.lastIndex = 0;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
 
-  const coloredCode = codePart
-    .replace(/(&quot;[^&]*?&quot;|'[^']*?')/g, '<span class="text-emerald-300">$1</span>')
-    .replace(CODE_KEYWORDS, '<span class="text-amber-300 font-medium">$1</span>')
-    .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="text-sky-300">$1</span>');
-
-  if (commentPart) {
-    return `${coloredCode}<span class="text-stone-400 italic">${commentPart}</span>`;
+  while ((match = CODE_TOKEN_REGEX.exec(line)) !== null) {
+    if (match.index > lastIdx) {
+      tokens.push({ type: 'plain', value: line.slice(lastIdx, match.index) });
+    }
+    const val = match[0];
+    let type: CodeToken['type'] = 'keyword';
+    if (val.startsWith('//') || val.startsWith('#')) {
+      type = 'comment';
+    } else if (val.startsWith('"') || val.startsWith("'") || val.startsWith('`')) {
+      type = 'string';
+    } else if (/^\d/.test(val)) {
+      type = 'number';
+    }
+    tokens.push({ type, value: val });
+    lastIdx = CODE_TOKEN_REGEX.lastIndex;
   }
-  return coloredCode;
+
+  if (lastIdx < line.length) {
+    tokens.push({ type: 'plain', value: line.slice(lastIdx) });
+  }
+  return tokens;
 }
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
@@ -78,8 +87,8 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
     setTimeout(() => setCopied(false), 1600);
   };
 
-  const highlightedLines = useMemo(
-    () => code.split('\n').map((line) => highlightCodeLine(line)),
+  const tokenizedLines = useMemo(
+    () => code.split('\n').map((line) => tokenizeCodeLine(line)),
     [code]
   );
 
@@ -98,12 +107,20 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
       </div>
       <pre className="overflow-x-auto p-3 font-mono text-[12.5px] leading-relaxed">
         <code>
-          {highlightedLines.map((html, idx) => (
-            <div
-              key={idx}
-              className="min-h-[1.35em]"
-              dangerouslySetInnerHTML={{ __html: html || '&nbsp;' }}
-            />
+          {tokenizedLines.map((tokens, idx) => (
+            <div key={idx} className="min-h-[1.35em]">
+              {tokens.length === 0
+                ? '\u00A0'
+                : tokens.map((tok, ti) =>
+                    tok.type === 'plain' ? (
+                      <span key={ti}>{tok.value}</span>
+                    ) : (
+                      <span key={ti} className={TOKEN_CLASS[tok.type]}>
+                        {tok.value}
+                      </span>
+                    )
+                  )}
+            </div>
           ))}
         </code>
       </pre>
@@ -221,7 +238,7 @@ function parseBlocks(markdown: string): BlockNode[] {
     }
 
     // Fenced code block
-    const fenceMatch = /^```(\w*)\s*$/.exec(trimmed);
+    const fenceMatch = /^```([\w#+.-]*)\s*$/.exec(trimmed);
     if (fenceMatch) {
       const lang = fenceMatch[1] || '';
       const codeLines: string[] = [];

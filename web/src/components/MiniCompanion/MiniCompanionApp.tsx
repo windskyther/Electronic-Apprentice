@@ -21,6 +21,7 @@ export function MiniCompanionApp() {
     sessions,
     activeSessionId,
     isTeaching,
+    streamingTeachingReply,
     errorBanner,
     init,
     syncFromStorage,
@@ -93,13 +94,13 @@ export function MiniCompanionApp() {
     const currentId = activeSession?.id ?? null;
     const grew =
       prevSessionRef.current === currentId &&
-      (messages.length > prevMsgCountRef.current || isTeaching);
+      (messages.length > prevMsgCountRef.current || isTeaching || Boolean(streamingTeachingReply));
     prevMsgCountRef.current = messages.length;
 
     if (grew) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      bottomRef.current?.scrollIntoView({ behavior: streamingTeachingReply ? 'auto' : 'smooth' });
     }
-  }, [activeSession?.id, messages.length, isTeaching]);
+  }, [activeSession?.id, messages.length, isTeaching, streamingTeachingReply]);
 
   const toggleVoice = () => {
     if (isListening) {
@@ -294,15 +295,23 @@ export function MiniCompanionApp() {
             })
           )}
 
-          {isTeaching && (
-            <div className="animate-ea-fade-up flex items-center gap-2 pl-0.5 text-[11px] text-[#6e6760]">
-              <div className="flex items-center gap-1 rounded-full border border-[#1c1917]/[0.08] bg-white/80 px-2.5 py-1.5">
-                <span className="ea-dot-1 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
-                <span className="ea-dot-2 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
-                <span className="ea-dot-3 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+          {isTeaching &&
+            (streamingTeachingReply ? (
+              <div className="flex justify-start">
+                <div className="max-w-[88%] rounded-2xl rounded-bl-md border border-[#1c1917]/[0.08] bg-white/[0.78] px-3 py-2 text-[13px] leading-[1.65] text-[#1c1917] backdrop-blur-sm space-y-1">
+                  <RichStudyText content={streamingTeachingReply} compact />
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#1c1917]/55 animate-pulse" />
+                </div>
               </div>
-            </div>
-          )}
+            ) : (
+              <div className="animate-ea-fade-up flex items-center gap-2 pl-0.5 text-[11px] text-[#6e6760]">
+                <div className="flex items-center gap-1 rounded-full border border-[#1c1917]/[0.08] bg-white/80 px-2.5 py-1.5">
+                  <span className="ea-dot-1 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                  <span className="ea-dot-2 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                  <span className="ea-dot-3 h-1.5 w-1.5 rounded-full bg-[#1c1917]" />
+                </div>
+              </div>
+            ))}
 
           <div ref={bottomRef} />
         </div>

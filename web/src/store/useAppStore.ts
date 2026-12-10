@@ -86,6 +86,8 @@ interface AppState {
   isAssistingReader: boolean;
   isRoutingHome: boolean;
   isAnalyzingCapture: boolean;
+  streamingHomeReply: string;
+  streamingTeachingReply: string;
   errorBanner: string | null;
 
   // Cross-panel highlight & traceback states
@@ -345,6 +347,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   isAssistingReader: false,
   isRoutingHome: false,
   isAnalyzingCapture: false,
+  streamingHomeReply: '',
+  streamingTeachingReply: '',
   errorBanner: null,
 
   highlightedMessageId: null,
@@ -551,6 +555,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       homeMessages: [...state.homeMessages, userMsg],
       isRoutingHome: true,
+      streamingHomeReply: '',
       errorBanner: null,
     }));
     await db.homeMessages.put(userMsg);
@@ -655,32 +660,37 @@ export const useAppStore = create<AppState>((set, get) => ({
         : [];
 
       const router = new StudyRouterEngine(buildClient(stateSnap.settings));
-      const decision = await router.route({
-        userText: text,
-        language: stateSnap.settings.language,
-        attachedFiles: files.map((f) => ({
-          fileName: f.draft.fileName,
-          fileType: f.draft.fileType,
-          excerpt: f.draft.chunks
-            .slice(0, 2)
-            .map((c) => c.text)
-            .join('\n')
-            .slice(0, 600),
-        })),
-        courses: stateSnap.courses,
-        documents: stateSnap.documents,
-        sessions: stateSnap.sessions.map((s) => ({
-          id: s.id,
-          courseId: s.courseId,
-          title: s.title,
-          masteryScore: s.brain.masteryScore,
-        })),
-        knowledgeHits,
-        recentMessages: previousMessages.slice(-4).map((m) => ({
-          role: m.role,
-          content: m.content,
-        })),
-      });
+      const decision = await router.route(
+        {
+          userText: text,
+          language: stateSnap.settings.language,
+          attachedFiles: files.map((f) => ({
+            fileName: f.draft.fileName,
+            fileType: f.draft.fileType,
+            excerpt: f.draft.chunks
+              .slice(0, 2)
+              .map((c) => c.text)
+              .join('\n')
+              .slice(0, 600),
+          })),
+          courses: stateSnap.courses,
+          documents: stateSnap.documents,
+          sessions: stateSnap.sessions.map((s) => ({
+            id: s.id,
+            courseId: s.courseId,
+            title: s.title,
+            masteryScore: s.brain.masteryScore,
+          })),
+          knowledgeHits,
+          recentMessages: previousMessages.slice(-4).map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+        },
+        {
+          onReplyStream: (partial) => set({ streamingHomeReply: partial }),
+        }
+      );
 
       // 1. Resolve or create target course (stay on Home until message is rendered)
       let resolvedCourseId: string | undefined =
@@ -870,6 +880,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await db.homeMessages.put(assistantMsg);
       set((state) => ({
         homeMessages: [...state.homeMessages, assistantMsg],
+        streamingHomeReply: '',
       }));
       void broadcastCrossWindowSync();
 
@@ -884,7 +895,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         errorBanner: `请求失败：${err instanceof Error ? err.message : String(err)}`,
       });
     } finally {
-      set({ isRoutingHome: false });
+      set({ isRoutingHome: false, streamingHomeReply: '' });
     }
   },
 
@@ -1862,6 +1873,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     set((state) => ({
       isTeaching: true,
+      streamingTeachingReply: '',
       errorBanner: null,
       draftTeachingText: '',
       highlightedMessageId: null,
@@ -1870,7 +1882,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     try {
       const engine = new ApprenticeEngine(buildClient(get().settings));
-      const res = await engine.teach(originalBrain, text);
+      const res = await engine.teach(originalBrain, text, {
+        onReplyStream: (partial) => set({ streamingTeachingReply: partial }),
+      });
       const nextTitle =
         res.brain.sessionMode === 'freetalk' &&
         res.brain.subject &&
@@ -1892,6 +1906,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       );
       set((state) => ({
         sessions: [updated, ...state.sessions.filter((s) => s.id !== updated.id)],
+        streamingTeachingReply: '',
         activeBlamedRuleIds: state.activeBlamedRuleIds.filter((id) => survivingRuleIds.has(id)),
         activeBlamedConceptIds: state.activeBlamedConceptIds.filter((id) =>
           stillFlawedConceptIds.has(id)
@@ -1906,7 +1921,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         errorBanner: `授课请求失败：${err instanceof Error ? err.message : String(err)}`,
       }));
     } finally {
-      set({ isTeaching: false });
+      set({ isTeaching: false, streamingTeachingReply: '' });
     }
   },
 

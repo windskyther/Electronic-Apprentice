@@ -7,7 +7,7 @@ import type {
   ExamDiagnosis,
 } from '../brain/schema.js';
 import { getMessageText, type ChatMessage } from '../prompts/index.js';
-import type { LLMClient } from './client.js';
+import type { CompleteJsonOptions, LLMClient } from './client.js';
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -38,30 +38,48 @@ function tryParseEmbeddedBrain(userContent: string): IsolatedExamBrainView | nul
  * blind exam -> source traceback -> correction -> pass loop without configuring a key.
  */
 export class DemoSimulatorClient implements LLMClient {
+  private async emitDemoStream<T>(
+    parsed: T,
+    options?: CompleteJsonOptions
+  ): Promise<T> {
+    if (!options?.streamField || !options.onStreamText || !parsed || typeof parsed !== 'object') {
+      return parsed;
+    }
+    const rawVal = (parsed as Record<string, unknown>)[options.streamField];
+    if (typeof rawVal !== 'string' || rawVal.length === 0) {
+      return parsed;
+    }
+    const steps = Math.min(20, Math.max(4, Math.ceil(rawVal.length / 14)));
+    const chunkSize = Math.max(1, Math.ceil(rawVal.length / steps));
+    for (let pos = chunkSize; pos < rawVal.length; pos += chunkSize) {
+      options.onStreamText(rawVal.slice(0, pos));
+      await delay(16);
+    }
+    options.onStreamText(rawVal);
+    return parsed;
+  }
+
   async completeJson<T>(
     messages: ChatMessage[],
-    schema: z.ZodType<T, z.ZodTypeDef, unknown>
+    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+    options?: CompleteJsonOptions
   ): Promise<T> {
-    await delay(350);
+    await delay(options?.streamField ? 180 : 350);
     const sys = getMessageText(messages[0]?.content);
     const user = getMessageText(messages[1]?.content);
 
+    let rawResult: unknown;
     if (sys.includes('多模态板书识别与核对引擎')) {
-      return schema.parse(this.simulateBoardCapture(user));
-    }
-    if (sys.includes('手写推导诊断引擎')) {
-      return schema.parse(this.simulateSketchCheck(user));
-    }
-    if (sys.includes('中枢学习助手与智能路由器')) {
-      return schema.parse(this.simulateHomeRouter(user));
-    }
-    if (sys.includes('学习精读助手')) {
-      return schema.parse(this.simulateStudyAssist(user));
-    }
-    if (sys.includes('前置知识初始化器')) {
-      return schema.parse(this.simulateFoundationSeed(user));
-    }
-    if (sys.includes('大脑记录官')) {
+      rawResult = this.simulateBoardCapture(user);
+    } else if (sys.includes('手写推导诊断引擎')) {
+      rawResult = this.simulateSketchCheck(user);
+    } else if (sys.includes('中枢学习助手与智能路由器')) {
+      rawResult = this.simulateHomeRouter(user);
+    } else if (sys.includes('学习精读助手')) {
+      rawResult = this.simulateStudyAssist(user);
+    } else if (sys.includes('前置知识初始化器')) {
+      rawResult = this.simulateFoundationSeed(user);
+    } else if (sys.includes('大脑记录官')) {
       const isFreeTalk = sys.includes('自由漫谈');
       const patch = this.simulateExtractor(user, isFreeTalk);
       const brain = tryParseEmbeddedBrain(user);
@@ -73,21 +91,21 @@ export class DemoSimulatorClient implements LLMClient {
       ) {
         patch.suggestedTitle = patch.upsertConcepts[0].label.slice(0, 14);
       }
-      return schema.parse(patch);
+      rawResult = patch;
+    } else if (sys.includes('正在跟老师学') || sys.includes('正在自由漫谈模式里')) {
+      rawResult = this.simulateTeachReply(user, sys.includes('自由漫谈'));
+    } else if (sys.includes('封闭世界逻辑执行器')) {
+      rawResult = this.simulateExamAnswer(user);
+    } else if (sys.includes('文档考点提炼官')) {
+      rawResult = this.simulateDocumentOutline(user);
+    } else if (sys.includes('出题考官')) {
+      rawResult = this.simulateQuestionGen(user);
+    } else {
+      rawResult = this.simulateExaminer(user);
     }
-    if (sys.includes('正在跟老师学') || sys.includes('正在自由漫谈模式里')) {
-      return schema.parse(this.simulateTeachReply(user, sys.includes('自由漫谈')));
-    }
-    if (sys.includes('封闭世界逻辑执行器')) {
-      return schema.parse(this.simulateExamAnswer(user));
-    }
-    if (sys.includes('文档考点提炼官')) {
-      return schema.parse(this.simulateDocumentOutline(user));
-    }
-    if (sys.includes('出题考官')) {
-      return schema.parse(this.simulateQuestionGen(user));
-    }
-    return schema.parse(this.simulateExaminer(user));
+
+    const parsed = schema.parse(rawResult);
+    return this.emitDemoStream(parsed, options);
   }
 
   private simulateFoundationSeed(userContent: string): BrainExtractionPatch {

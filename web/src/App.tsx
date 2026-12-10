@@ -104,6 +104,8 @@ export default function App() {
     isAssistingReader,
     isRoutingHome,
     isAnalyzingCapture,
+    streamingHomeReply,
+    streamingTeachingReply,
     errorBanner,
     highlightedMessageId,
     highlightedNodeId,
@@ -752,6 +754,7 @@ export default function App() {
                   reviewCards={reviewCards}
                   dismissedReviewIds={dismissedReviewIds}
                   isRouting={isRoutingHome}
+                  streamingReply={streamingHomeReply}
                   onSend={sendHomeMessage}
                   onClearMessages={clearHomeMessages}
                   onTriggerAction={(action) => {
@@ -1137,6 +1140,7 @@ export default function App() {
                       gaps={activeSession.brain.gaps}
                       draftText={draftTeachingText}
                       isTeaching={isTeaching}
+                      streamingReply={streamingTeachingReply}
                       highlightedMessageId={highlightedMessageId}
                       starterPrompts={activePreset?.starterPrompts ?? []}
                       brainPanelOpen={effectiveBrainOpen}
