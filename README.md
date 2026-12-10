@@ -1,7 +1,7 @@
 # ge-fēra · 同行学伴
 
 > **From classroom capture to true mastery** — Local-First, cross-course AI study workspace with the signature **Electronic Apprentice (电子学生)** Protégé-Effect verification engine.  
-> 面向大学生的跨端可溯源 AI 学习工作台：以**课程知识库、沉浸式公式/双语精读、跨课关联检索与间隔重复复习**为主干，内置反转角色王牌特色「**电子学生 · 费曼排雷**」（Web + Windows 桌面端，Local-First 零后端）。
+> 面向大学生的跨端可溯源 AI 学习工作台：以**课程知识库、公式/双语精读、跨课关联检索与间隔重复复习**为主干，特色为**电子学生**（Web + Windows 桌面端，Local-First 零后端）。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-1c1917.svg)](./LICENSE)
 [![Web](https://img.shields.io/badge/Web-React_19_+_Vite_+_TypeScript_+_KaTeX-57534e.svg)](#quick-start)
