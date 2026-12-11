@@ -320,6 +320,45 @@ export interface Translations {
   ttsOnTitle: string;
   ttsOffTitle: string;
   homeReviewCaptureBtn: string;
+  // Week 3: Mobile Hub, Cross-Device Relay, Studio & Privacy
+  navHub: string;
+  mobilePinnedTitle: string;
+  mobilePinChat: string;
+  mobileUnpinChat: string;
+  mobileRenameChat: string;
+  mobileRenamePlaceholder: string;
+  mobileSearchPlaceholder: string;
+  mobileSearchChatsPlaceholder: string;
+  mobileHubBoardTile: string;
+  mobileHubSyncTile: string;
+  mobileHubStudioTile: string;
+  mobileHubSketchTile: string;
+  settingsPrivacyLabel: string;
+  syncTitle: string;
+  syncStartHost: string;
+  syncStopHost: string;
+  syncHostOnline: string;
+  syncPairBtn: string;
+  syncDisconnectBtn: string;
+  syncHostIpPlaceholder: string;
+  syncPinPlaceholder: string;
+  syncPushHandoff: string;
+  syncPushBrain: string;
+  syncPushBoard: string;
+  syncPullNow: string;
+  syncOfflineQueue: (n: number) => string;
+  syncFlushQueue: string;
+  syncConflictTitle: string;
+  syncKeepLocal: string;
+  syncUseRemote: string;
+  syncMergeBoth: string;
+  studioTitle: string;
+  studioGuide: string;
+  studioMistakes: string;
+  studioLab: string;
+  studioExportMd: string;
+  studioPrintPdf: string;
+  studioRegenerate: string;
 }
 
 const zh: Translations = {
@@ -655,6 +694,44 @@ const zh: Translations = {
   ttsOnTitle: '关闭朗读',
   ttsOffTitle: '开启朗读',
   homeReviewCaptureBtn: '核对板书',
+  navHub: '工作台',
+  mobilePinnedTitle: '置顶',
+  mobilePinChat: '置顶',
+  mobileUnpinChat: '取消置顶',
+  mobileRenameChat: '重命名',
+  mobileRenamePlaceholder: '输入新名称',
+  mobileSearchPlaceholder: '搜索课程、资料、批注与对话…',
+  mobileSearchChatsPlaceholder: '搜索对话标题或内容…',
+  mobileHubBoardTile: '拍板书',
+  mobileHubSyncTile: '跨端同步',
+  mobileHubStudioTile: '成果导出',
+  mobileHubSketchTile: '草稿板',
+  settingsPrivacyLabel: '端侧隐私脱敏',
+  syncTitle: '跨端协同',
+  syncStartHost: '开启本机协同',
+  syncStopHost: '停止协同',
+  syncHostOnline: '局域网直连已开启',
+  syncPairBtn: '配对连接',
+  syncDisconnectBtn: '断开连接',
+  syncHostIpPlaceholder: '电脑局域网 IP（如 192.168.1.5）',
+  syncPinPlaceholder: '4 位配对码',
+  syncPushHandoff: '接力当前进度',
+  syncPushBrain: '互传小悟大脑',
+  syncPushBoard: '推送最近板书',
+  syncPullNow: '拉取接力',
+  syncOfflineQueue: (n) => `${n} 条待续传`,
+  syncFlushQueue: '立即续传',
+  syncConflictTitle: '检测到双端修改冲突',
+  syncKeepLocal: '保留本机',
+  syncUseRemote: '采用远端',
+  syncMergeBoth: '合并两者',
+  studioTitle: '成果导出',
+  studioGuide: '复习讲义',
+  studioMistakes: '错题避坑本',
+  studioLab: '实验报告',
+  studioExportMd: '导出 MD',
+  studioPrintPdf: '打印 / PDF',
+  studioRegenerate: '重新生成',
 };
 
 const en: Translations = {
@@ -990,6 +1067,44 @@ const en: Translations = {
   ttsOnTitle: 'Mute speech',
   ttsOffTitle: 'Read aloud',
   homeReviewCaptureBtn: 'Inspect Board',
+  navHub: 'More',
+  mobilePinnedTitle: 'Pinned',
+  mobilePinChat: 'Pin',
+  mobileUnpinChat: 'Unpin',
+  mobileRenameChat: 'Rename',
+  mobileRenamePlaceholder: 'Enter new title',
+  mobileSearchPlaceholder: 'Search courses, files, notes…',
+  mobileSearchChatsPlaceholder: 'Search chat titles or messages…',
+  mobileHubBoardTile: 'Board OCR',
+  mobileHubSyncTile: 'Device Sync',
+  mobileHubStudioTile: 'Studio',
+  mobileHubSketchTile: 'Sketch',
+  settingsPrivacyLabel: 'On-device PII Redaction',
+  syncTitle: 'Device Relay',
+  syncStartHost: 'Start Host',
+  syncStopHost: 'Stop Host',
+  syncHostOnline: 'LAN Relay Active',
+  syncPairBtn: 'Connect',
+  syncDisconnectBtn: 'Disconnect',
+  syncHostIpPlaceholder: 'PC LAN IP (e.g. 192.168.1.5)',
+  syncPinPlaceholder: '4-digit PIN',
+  syncPushHandoff: 'Relay Progress',
+  syncPushBrain: 'Share AI Brain',
+  syncPushBoard: 'Push Board Note',
+  syncPullNow: 'Pull Relay',
+  syncOfflineQueue: (n) => `${n} queued`,
+  syncFlushQueue: 'Retry Queue',
+  syncConflictTitle: 'Sync Conflict Detected',
+  syncKeepLocal: 'Keep Local',
+  syncUseRemote: 'Use Remote',
+  syncMergeBoth: 'Merge Both',
+  studioTitle: 'Study Studio',
+  studioGuide: 'Review Guide',
+  studioMistakes: 'Mistake Log',
+  studioLab: 'Lab Outline',
+  studioExportMd: 'Export MD',
+  studioPrintPdf: 'Print / PDF',
+  studioRegenerate: 'Refresh',
 };
 
 const DICTIONARIES: Record<AppLanguage, Translations> = { zh, en };

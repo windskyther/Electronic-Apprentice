@@ -35,6 +35,10 @@ import {
   isSupportedImageFile,
 } from '../../platform/image.js';
 import { startVoiceDictation, type VoiceDictationController } from '../../platform/speech.js';
+import {
+  getComputedTransformMetrics,
+  useMobileComposerLift,
+} from '../../hooks/useMobileComposerLift.js';
 import { GeFeraWordmark } from '../Brand/GeFeraWordmark.js';
 import { RichStudyText } from '../RichText/RichStudyText.js';
 
@@ -114,6 +118,193 @@ export function HomeChat({
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const closeDrawerTimerRef = useRef<number | null>(null);
   const voiceCtrlRef = useRef<VoiceDictationController | null>(null);
+
+  // Mobile FLIP smooth transitions for Logo (30% damped lift) & Composer on soft keyboard open/close
+  const emptyStageRef = useRef<HTMLDivElement | null>(null);
+  const logoWrapRef = useRef<HTMLDivElement | null>(null);
+  const emptyComposerWrapRef = useRef<HTMLDivElement | null>(null);
+  const activeStageRef = useRef<HTMLDivElement | null>(null);
+  const activeComposerWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const isEmptyState = messages.length === 0 && !isRouting;
+
+  useEffect(() => {
+    if (!isEmptyState || typeof window === 'undefined' || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const stage = emptyStageRef.current;
+    if (!stage) return;
+
+    let restHeight = stage.clientHeight;
+    let lastNaturalLogoTop = logoWrapRef.current?.getBoundingClientRect().top ?? 0;
+    let restLogoTop = lastNaturalLogoTop;
+    let lastNaturalCompTop = emptyComposerWrapRef.current?.getBoundingClientRect().top ?? 0;
+    let lastHeight = stage.clientHeight;
+    let rafId: number | null = null;
+
+    // Re-sample exact resting coordinates once the 300ms mount fade-up finishes
+    const settleTimer = window.setTimeout(() => {
+      if (window.innerWidth >= 768) return;
+      const h = stage.clientHeight;
+      if (Math.abs(h - restHeight) < 24 && logoWrapRef.current && emptyComposerWrapRef.current) {
+        lastNaturalLogoTop = logoWrapRef.current.getBoundingClientRect().top;
+        restLogoTop = lastNaturalLogoTop;
+        lastNaturalCompTop = emptyComposerWrapRef.current.getBoundingClientRect().top;
+      }
+    }, 360);
+
+    const ro = new ResizeObserver(() => {
+      if (window.innerWidth >= 768) {
+        stage.style.paddingBottom = '';
+        if (logoWrapRef.current) {
+          logoWrapRef.current.style.transition = '';
+          logoWrapRef.current.style.transform = '';
+        }
+        if (emptyComposerWrapRef.current) {
+          emptyComposerWrapRef.current.style.transition = '';
+          emptyComposerWrapRef.current.style.transform = '';
+        }
+        return;
+      }
+
+      const h = stage.clientHeight;
+      const deltaH = h - lastHeight;
+      if (Math.abs(deltaH) < 6) return;
+      lastHeight = h;
+
+      const logoEl = logoWrapRef.current;
+      const compEl = emptyComposerWrapRef.current;
+      if (!logoEl || !compEl) return;
+
+      // Read visual positions BEFORE this resize from lastNaturalTop + current transform
+      const logoMetrics = getComputedTransformMetrics(logoEl);
+      const compMetrics = getComputedTransformMetrics(compEl);
+      const prevLogoVisualTop = lastNaturalLogoTop + logoMetrics.translateY;
+      const prevLogoScale = logoMetrics.scale;
+      const prevCompVisualTop = lastNaturalCompTop + compMetrics.translateY;
+
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+
+      if (h >= restHeight - 20) {
+        restHeight = Math.max(restHeight, h);
+      }
+
+      const drop = Math.max(0, restHeight - h);
+      // Continuous 0..1 compression ratio (no sudden cliff threshold so Logo NEVER jumps up then drops down)
+      const progress = Math.min(1, drop / 220);
+
+      // Continuously tighten bottom clearance from 68px -> 8px synchronously
+      stage.style.paddingBottom = `${Math.round(68 - 60 * progress)}px`;
+
+      // Measure natural flexbox targets at the new height
+      logoEl.style.transition = 'none';
+      logoEl.style.transform = 'none';
+      compEl.style.transition = 'none';
+      compEl.style.transform = 'none';
+
+      const naturalLogoRect = logoEl.getBoundingClientRect();
+      const naturalCompRect = compEl.getBoundingClientRect();
+
+      if (drop < 20) {
+        restLogoTop = naturalLogoRect.top;
+      }
+
+      // Compute strictly monotonic 30%-damped Logo target (moves smoothly UP only, never overshoots)
+      let targetLogoY = 0;
+      let targetLogoScale = 1;
+      if (drop > 16) {
+        const naturalUpShift = Math.max(0, restLogoTop - naturalLogoRect.top);
+        const dampedDownPush = naturalUpShift * 0.30;
+        const maxSafePush = Math.max(0, naturalCompRect.top - naturalLogoRect.bottom - 14);
+        const minTopClearance = Math.max(0, 68 - naturalLogoRect.top);
+        targetLogoY = Math.round(
+          Math.min(maxSafePush, Math.max(minTopClearance, dampedDownPush))
+        );
+        targetLogoScale = Number((1 - 0.06 * progress).toFixed(3));
+      }
+
+      const targetLogoTransform =
+        targetLogoY !== 0 || targetLogoScale !== 1
+          ? `translate3d(0, ${targetLogoY}px, 0) scale(${targetLogoScale})`
+          : 'translate3d(0, 0, 0) scale(1)';
+
+      lastNaturalLogoTop = naturalLogoRect.top;
+      lastNaturalCompTop = naturalCompRect.top;
+
+      if (deltaH < 0) {
+        // KEYBOARD OPENING (shrinking):
+        if (Math.abs(deltaH) > 70) {
+          // Single-step keyboard open: crisp upward spring on BOTH Composer (capped cleanly for zero ghosting) & Logo
+          const rawCompInvert = Math.max(0, prevCompVisualTop - naturalCompRect.top);
+          const cappedCompInvert = Math.min(56, rawCompInvert > 0 ? rawCompInvert : 56);
+          compEl.style.transform = `translate3d(0, ${cappedCompInvert}px, 0)`;
+
+          const shouldGlideLogo = prevLogoVisualTop > naturalLogoRect.top + targetLogoY;
+          if (shouldGlideLogo) {
+            const invertLogoY = prevLogoVisualTop - naturalLogoRect.top;
+            logoEl.style.transform = `translate3d(0, ${invertLogoY}px, 0) scale(${prevLogoScale})`;
+          } else {
+            logoEl.style.transform = targetLogoTransform;
+          }
+          void compEl.offsetHeight;
+
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            compEl.style.transition = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)';
+            compEl.style.transform = 'translate3d(0, 0, 0)';
+            if (shouldGlideLogo) {
+              logoEl.style.transition = 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)';
+              logoEl.style.transform = targetLogoTransform;
+            }
+          });
+        } else {
+          // Multi-frame smooth Android IME animation: track keyboard 1:1 monotonically with zero bounce or ghosting
+          compEl.style.transition = 'none';
+          compEl.style.transform = 'translate3d(0, 0, 0)';
+          logoEl.style.transition = 'none';
+          logoEl.style.transform = targetLogoTransform;
+        }
+      } else if (deltaH > 70) {
+        // KEYBOARD CLOSING (expanding back in one jump): silky TRUE FLIP spring glide back down
+        const invertLogoY = prevLogoVisualTop - naturalLogoRect.top;
+        const invertCompY = prevCompVisualTop - naturalCompRect.top;
+
+        logoEl.style.transform = `translate3d(0, ${invertLogoY}px, 0) scale(${prevLogoScale})`;
+        compEl.style.transform = `translate3d(0, ${invertCompY}px, 0)`;
+        void logoEl.offsetHeight;
+
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          logoEl.style.transition = 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1)';
+          logoEl.style.transform = targetLogoTransform;
+
+          compEl.style.transition = 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1)';
+          compEl.style.transform = 'translate3d(0, 0, 0)';
+        });
+      } else {
+        // Small gradual expansion frame: track smoothly without lag
+        logoEl.style.transition = 'none';
+        logoEl.style.transform = targetLogoTransform;
+        compEl.style.transition = 'none';
+        compEl.style.transform = 'translate3d(0, 0, 0)';
+      }
+    });
+
+    ro.observe(stage);
+    return () => {
+      window.clearTimeout(settleTimer);
+      ro.disconnect();
+      stage.style.paddingBottom = '';
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [isEmptyState]);
+
+  useMobileComposerLift({
+    stageRef: activeStageRef,
+    targetRef: activeComposerWrapRef,
+    paddingRef: activeComposerWrapRef,
+    enabled: !isEmptyState,
+  });
 
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
   const dueCards = useMemo(() => {
@@ -279,7 +470,7 @@ export function HomeChat({
     const shown = dueCards.slice(0, maxLines);
 
     return (
-      <div className="mt-3 w-full max-w-[640px] space-y-0.5 px-2">
+      <div className="hidden md:block mt-3 w-full max-w-[640px] space-y-0.5 px-2">
         {shown.map((card, idx) => {
           const courseName = courseMap.get(card.courseId)?.name.split('·')[0].trim();
           return (
@@ -460,7 +651,7 @@ export function HomeChat({
   const renderComposer = (centered: boolean) => (
     <form
       onSubmit={(e) => void handleSubmit(e)}
-      className={`w-full rounded-[24px] bg-white px-4 pt-3.5 pb-3 copilot-composer-shadow ${
+      className={`w-full rounded-[22px] bg-white px-3.5 pt-2.5 pb-2 copilot-composer-shadow ${
         centered ? 'max-w-[640px]' : 'max-w-[720px]'
       }`}
     >
@@ -536,17 +727,17 @@ export function HomeChat({
         placeholder={t.homePlaceholder}
         rows={centered ? 2 : 1}
         disabled={isRouting}
-        className="w-full resize-none bg-transparent px-1 text-[15px] leading-relaxed text-[#1c1917] placeholder:text-[#9b938b] focus:outline-none disabled:opacity-60"
+        className="w-full max-h-[44px] resize-none bg-transparent px-1 text-[14.5px] leading-[1.35] text-[#1c1917] placeholder:text-[#9b938b] focus:outline-none disabled:opacity-60"
       />
 
-      <div className="mt-2.5 flex items-center justify-between gap-2">
+      <div className="mt-1.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             disabled={isParsing || isRouting}
             onClick={() => fileInputRef.current?.click()}
             title={t.homeAttachTitle}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e7e0d9] bg-white text-[#44403c] transition-all hover:bg-[#f5f0eb] hover:text-[#1c1917] active:scale-95 disabled:opacity-50 cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-full border border-[#e7e0d9] bg-white text-[#44403c] transition-all hover:bg-[#f5f0eb] hover:text-[#1c1917] active:scale-95 disabled:opacity-50 cursor-pointer"
           >
             {isParsing ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -571,7 +762,7 @@ export function HomeChat({
             disabled={isRouting}
             onClick={toggleVoice}
             title={isListening ? t.voiceStopTitle : t.voiceStartTitle}
-            className={`flex h-8 w-8 items-center justify-center rounded-full border transition-all active:scale-95 disabled:opacity-50 cursor-pointer ${
+            className={`flex h-7 w-7 items-center justify-center rounded-full border transition-all active:scale-95 disabled:opacity-50 cursor-pointer ${
               isListening
                 ? 'border-rose-500 bg-rose-50 text-rose-600 animate-pulse'
                 : 'border-[#e7e0d9] bg-white text-[#44403c] hover:bg-[#f5f0eb] hover:text-[#1c1917]'
@@ -588,9 +779,9 @@ export function HomeChat({
             isRouting ||
             isParsing
           }
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all hover:bg-[#332e2b] active:scale-90 disabled:cursor-not-allowed disabled:bg-[#e7e0d9] disabled:text-[#a8a29e] cursor-pointer"
+          className="flex h-7 w-7 items-center justify-center rounded-full bg-[#1c1917] text-white transition-all hover:bg-[#332e2b] active:scale-90 disabled:cursor-not-allowed disabled:bg-[#e7e0d9] disabled:text-[#a8a29e] cursor-pointer"
         >
-          {isRouting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+          {isRouting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-3.5 w-3.5" />}
         </button>
       </div>
     </form>
@@ -614,11 +805,12 @@ export function HomeChat({
     },
   };
 
-  if (messages.length === 0 && !isRouting) {
+  if (isEmptyState) {
     return (
       <div
+        ref={emptyStageRef}
         {...dragHandlers}
-        className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 py-8"
+        className="relative flex min-h-0 flex-1 flex-col items-center justify-between overflow-hidden px-4 pt-4 pb-[68px] md:justify-center md:overflow-y-auto md:px-5 md:py-8"
       >
         {isDragging && (
           <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#1c1917] bg-[#faf6f2]/90 backdrop-blur-xs">
@@ -629,12 +821,14 @@ export function HomeChat({
           </div>
         )}
 
-        <div className="animate-ea-fade-up flex w-full max-w-[680px] flex-col items-center">
-          <div className="mb-7">
+        <div className="animate-ea-fade-up flex w-full max-w-[680px] flex-1 flex-col items-center justify-between md:flex-none md:justify-center">
+          <div ref={logoWrapRef} className="my-auto will-change-transform md:my-0 md:mb-7">
             <GeFeraWordmark size="hero" />
           </div>
-          {renderComposer(true)}
-          {renderDueWhisper(2)}
+          <div ref={emptyComposerWrapRef} className="flex w-full flex-col items-center will-change-transform">
+            {renderComposer(true)}
+            {renderDueWhisper(2)}
+          </div>
         </div>
 
         {renderRightReviewDrawer()}
@@ -643,7 +837,7 @@ export function HomeChat({
   }
 
   return (
-    <div {...dragHandlers} className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={activeStageRef} {...dragHandlers} className="relative flex min-h-0 flex-1 flex-col">
       {isDragging && (
         <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#1c1917] bg-[#faf6f2]/90 backdrop-blur-xs">
           <span className="inline-flex items-center gap-2 rounded-full bg-[#1c1917] px-4 py-2 text-xs font-medium text-white">
@@ -653,7 +847,7 @@ export function HomeChat({
         </div>
       )}
 
-      <div className="flex shrink-0 items-center justify-between px-5 pt-3 pb-1">
+      <div className="hidden shrink-0 items-center justify-between px-5 pt-3 pb-1 md:flex">
         <button
           type="button"
           onClick={() => void onClearMessages()}
@@ -766,7 +960,10 @@ export function HomeChat({
         </div>
       </div>
 
-      <div className="shrink-0 bg-gradient-to-t from-[#faf6f2] via-[#faf6f2] to-transparent px-5 pt-2 pb-4">
+      <div
+        ref={activeComposerWrapRef}
+        className="shrink-0 bg-gradient-to-t from-[#faf6f2] via-[#faf6f2] to-transparent px-5 pt-2 pb-[68px] md:pb-4 will-change-transform"
+      >
         <div className="mx-auto flex max-w-[720px] flex-col items-center">
           {renderComposer(false)}
           {renderDueWhisper(1)}

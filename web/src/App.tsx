@@ -5,8 +5,11 @@ import {
   Brain,
   ClipboardCheck,
   Download,
+  FileOutput,
   FileText,
   FolderKanban,
+  Home,
+  LayoutGrid,
   Loader2,
   Maximize2,
   MessageCircle,
@@ -21,9 +24,10 @@ import {
   SquarePen,
   Trash2,
   Upload,
+  Wifi,
   X,
 } from 'lucide-react';
-import { isCardDue } from '@core/index.js';
+import { isCardDue, type HandoffStatePayload, type SyncEnvelope } from '@core/index.js';
 import {
   ApprenticeAvatar,
   ApprenticeMark,
@@ -36,18 +40,24 @@ import { ChatPanel } from './components/ChatPanel/ChatPanel.js';
 import { CourseWorkspace } from './components/CourseWorkspace/CourseWorkspace.js';
 import { ExamPanel } from './components/ExamPanel/ExamPanel.js';
 import { HomeChat } from './components/HomeChat/HomeChat.js';
+import { MobileDrawer } from './components/Mobile/MobileDrawer.js';
+import { MobileHubView } from './components/Mobile/MobileHubView.js';
 import { NewSessionModal } from './components/Modals/NewSessionModal.js';
 import { ResetBrainModal } from './components/Modals/ResetBrainModal.js';
 import { SettingsModal } from './components/Modals/SettingsModal.js';
 import { ReaderWorkspace } from './components/ReaderWorkspace/ReaderWorkspace.js';
+import { StudioModal } from './components/Studio/StudioModal.js';
+import { SyncRelayModal } from './components/Sync/SyncRelayModal.js';
 import {
   isTauriRuntime,
   setDesktopAlwaysOnTop,
   subscribeCrossWindowSync,
+  subscribeDesktopLanIncoming,
   subscribeMiniWindowClosed,
   toggleDesktopMiniWindow,
 } from './platform/desktop.js';
 import { useI18n } from './i18n/index.js';
+import { useMobileComposerLift } from './hooks/useMobileComposerLift.js';
 import { PRESET_SCENARIOS } from './presets/index.js';
 import { useAppStore, type AppView } from './store/useAppStore.js';
 
@@ -61,7 +71,16 @@ const VIEW_ORDER: Record<AppView, number> = {
   courses: 1,
   reader: 2,
   apprentice: 3,
+  hub: 4,
 };
+const MOBILE_VIEW_ORDER: Record<AppView, number> = {
+  today: 0,
+  apprentice: 1,
+  hub: 2,
+  courses: 3,
+  reader: 4,
+};
+const MOBILE_DOCK_SLOTS = ['today', 'apprentice', 'hub'] as const;
 const VIEW_SLIDE_DURATION_MS = 430;
 
 function loadInitialBrainWidth(): number {
@@ -93,6 +112,8 @@ export default function App() {
     homeConversations,
     activeHomeConversationId,
     homeMessages,
+    syncOfflineQueue,
+    syncConflicts,
     activeView,
     activeCourseId,
     activeDocumentId,
@@ -126,13 +147,19 @@ export default function App() {
     sendHomeMessage,
     selectHomeConversation,
     startNewHomeConversation,
+    togglePinHomeConversation,
+    renameHomeConversation,
     deleteHomeConversation,
     clearHomeMessages,
+    receiveSyncEnvelope,
+    resolveSyncConflict,
+    queueSyncEnvelope,
+    setSyncOfflineQueue,
+    saveStudioArtifact,
     selectCourse,
     createCourse,
     deleteCourse,
     openDocumentInReader,
-    addDocumentsToCourse,
     getDocumentBlob,
     assistReaderSelection,
     addAnnotation,
@@ -189,6 +216,19 @@ export default function App() {
   const [landingDraft, setLandingDraft] = useState('');
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [mobileKeyboardOpen, setMobileKeyboardOpen] = useState(false);
+  const [mobileDockAnchorY, setMobileDockAnchorY] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerHeight : 800
+  );
+  const [dockDragX, setDockDragX] = useState(0);
+  const [dockDragging, setDockDragging] = useState(false);
+  const dockTrackRef = useRef<HTMLDivElement | null>(null);
+  const dockSwipeStartRef = useRef<{ x: number; y: number; activeIndex: number } | null>(null);
+  const suppressDockClickRef = useRef(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [studioModalOpen, setStudioModalOpen] = useState(false);
+  const handledUrlSyncRef = useRef(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [pinned, setPinned] = useState(false);
   const [miniMode, setMiniMode] = useState(false);
@@ -196,9 +236,11 @@ export default function App() {
   const [viewTransition, setViewTransition] = useState<{
     id: number;
     from: AppView;
-    direction: 'up' | 'down';
+    direction: 'up' | 'down' | 'left' | 'right';
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const apprenticeLandingStageRef = useRef<HTMLDivElement | null>(null);
+  const apprenticeLandingBodyRef = useRef<HTMLDivElement | null>(null);
   const isDesktop = isTauriRuntime();
   const isMobileViewport = viewportWidth < 768;
   const { lang, t } = useI18n();
@@ -206,7 +248,13 @@ export default function App() {
   if (activeView !== displayedView) {
     setDisplayedView(activeView);
     if (initialized) {
-      const direction = VIEW_ORDER[activeView] >= VIEW_ORDER[displayedView] ? 'up' : 'down';
+      const direction = isMobileViewport
+        ? MOBILE_VIEW_ORDER[activeView] >= MOBILE_VIEW_ORDER[displayedView]
+          ? 'left'
+          : 'right'
+        : VIEW_ORDER[activeView] >= VIEW_ORDER[displayedView]
+          ? 'up'
+          : 'down';
       setViewTransition((prev) => ({
         id: (prev?.id ?? 0) + 1,
         from: displayedView,
@@ -260,8 +308,16 @@ export default function App() {
   useEffect(() => {
     if (activeView !== 'today') {
       closeChatHistoryNow();
+      setMobileDrawerOpen(false);
     }
-  }, [activeView]);
+    if (activeView !== 'apprentice' && isMobileViewport) {
+      setSidebarOpen(false);
+      setBrainPanelOpen(false);
+    }
+    if (isMobileViewport && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }, [activeView, isMobileViewport]);
 
   useEffect(() => {
     document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
@@ -279,16 +335,128 @@ export default function App() {
     const unsubMini = subscribeMiniWindowClosed(() => {
       setMiniMode(false);
     });
+    const unsubLan = subscribeDesktopLanIncoming((rawPayload) => {
+      try {
+        const env = JSON.parse(rawPayload) as SyncEnvelope;
+        if (!env || !env.kind) return;
+        void receiveSyncEnvelope(env).then((msg) => {
+          setImportStatus(msg);
+          setTimeout(() => setImportStatus(null), 3500);
+          if (useAppStore.getState().syncConflicts.length > 0) {
+            setSyncModalOpen(true);
+          }
+        });
+      } catch {
+        // ignore malformed LAN frame
+      }
+    });
     return () => {
       unsubSync();
       unsubMini();
+      unsubLan();
     };
-  }, [syncFromStorage]);
+  }, [syncFromStorage, receiveSyncEnvelope]);
+
+  useEffect(() => {
+    if (!initialized || handledUrlSyncRef.current) return;
+    handledUrlSyncRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('syncHost') && params.get('syncPin')) {
+      setSyncModalOpen(true);
+    }
+  }, [initialized]);
 
   useEffect(() => {
     const handleWindowResize = () => setViewportWidth(window.innerWidth);
     window.addEventListener('resize', handleWindowResize);
     return () => window.removeEventListener('resize', handleWindowResize);
+  }, []);
+
+  // Track mobile soft keyboard height & freeze bottom dock Y anchor so dock stays visible behind keyboard
+  useEffect(() => {
+    const getViewportHeight = () =>
+      Math.min(window.innerHeight, window.visualViewport?.height ?? window.innerHeight);
+    let maxHeight = getViewportHeight();
+    let lastWidth = window.innerWidth;
+    let keyboardWasShrunk = false;
+
+    const isTextControl = (el: Element | null): boolean => {
+      if (!el) return false;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA') return true;
+      if (tag === 'INPUT') {
+        const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
+        return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'range', 'color'].includes(type);
+      }
+      return (el as HTMLElement).isContentEditable === true;
+    };
+
+    const blurActiveTextControl = () => {
+      if (isTextControl(document.activeElement)) {
+        (document.activeElement as HTMLElement).blur();
+      }
+    };
+
+    const onViewportResize = () => {
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
+      const vv = window.visualViewport;
+      // Fallback for OEM Android browsers that ignore interactive-widget=resizes-content
+      if (vv && window.innerWidth < 768) {
+        const visualDiff = window.innerHeight - vv.height;
+        if (visualDiff > 110) {
+          document.documentElement.style.height = `${Math.round(vv.height)}px`;
+        } else if (document.documentElement.style.height) {
+          document.documentElement.style.height = '';
+        }
+      } else if (document.documentElement.style.height) {
+        document.documentElement.style.height = '';
+      }
+
+      const curHeight = getViewportHeight();
+      if (Math.abs(window.innerWidth - lastWidth) > 20) {
+        // Orientation changed: reset baseline height and dock anchor
+        lastWidth = window.innerWidth;
+        maxHeight = curHeight;
+        keyboardWasShrunk = false;
+        setMobileKeyboardOpen(false);
+        setMobileDockAnchorY(curHeight);
+        return;
+      }
+
+      if (curHeight > maxHeight) maxHeight = curHeight;
+      const drop = maxHeight - curHeight;
+      if (drop > 120) {
+        keyboardWasShrunk = true;
+        setMobileKeyboardOpen(true);
+        // Keep mobileDockAnchorY frozen at pre-keyboard bottom so dock stays behind keyboard without lifting or hiding
+      } else {
+        setMobileDockAnchorY(curHeight);
+        if (keyboardWasShrunk && drop < 100) {
+          keyboardWasShrunk = false;
+          setMobileKeyboardOpen(false);
+          blurActiveTextControl();
+        }
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && !keyboardWasShrunk) {
+        document.documentElement.style.height = '';
+        setMobileKeyboardOpen(false);
+        setMobileDockAnchorY(getViewportHeight());
+        blurActiveTextControl();
+      }
+    };
+
+    window.addEventListener('resize', onViewportResize);
+    window.visualViewport?.addEventListener('resize', onViewportResize);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.documentElement.style.height = '';
+      window.removeEventListener('resize', onViewportResize);
+      window.visualViewport?.removeEventListener('resize', onViewportResize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, []);
 
   const maxBrainWidth = Math.max(
@@ -359,6 +527,13 @@ export default function App() {
     ? captures.find((c) => c.id === activeCaptureId) ?? null
     : null;
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0] ?? null;
+
+  useMobileComposerLift({
+    stageRef: apprenticeLandingStageRef,
+    targetRef: apprenticeLandingBodyRef,
+    paddingRef: apprenticeLandingStageRef,
+    enabled: activeView === 'apprentice' && !activeSession,
+  });
   const activeSessionDocuments = activeSession
     ? documents.filter((d) => d.sessionId === activeSession.id)
     : [];
@@ -376,6 +551,32 @@ export default function App() {
     const dismissedSet = new Set(dismissedReviewIds);
     return reviewCards.filter((c) => isCardDue(c) && !dismissedSet.has(c.id)).length;
   }, [reviewCards, dismissedReviewIds]);
+
+  const currentHandoff = useMemo<HandoffStatePayload>(() => {
+    const handoffView: HandoffStatePayload['activeView'] =
+      activeView === 'hub' ? 'today' : activeView;
+    const activeCourse = courses.find((c) => c.id === activeCourseId);
+    const activeDoc = documents.find((d) => d.id === activeDocumentId);
+    return {
+      activeView: handoffView,
+      courseId: activeCourseId,
+      courseName: activeCourse?.name,
+      documentId: activeDocumentId,
+      documentName: activeDoc?.fileName,
+      location: readerTargetLocation,
+      sessionId: activeSession?.id ?? null,
+      sessionTitle: activeSession?.title,
+      updatedAt: Date.now(),
+    };
+  }, [
+    activeView,
+    activeCourseId,
+    activeDocumentId,
+    readerTargetLocation,
+    courses,
+    documents,
+    activeSession,
+  ]);
 
   // Auto-open Brain Inspector smoothly on wide screens when in Apprentice structured mode
   useEffect(() => {
@@ -493,67 +694,92 @@ export default function App() {
         className="hidden"
       />
 
-      {/* Mobile Compact Header Bar (< md) */}
-      <header className="z-20 flex shrink-0 items-center justify-between border-b border-[#e7e0d9] bg-[#f3eeea]/95 px-4 py-2 md:hidden">
-        <button
-          type="button"
-          onClick={() => {
-            startNewHomeConversation();
-            closeChatHistoryNow();
-          }}
-          className="flex items-center gap-2 cursor-pointer"
-        >
-          <GeFeraWordmark size="sm" />
-        </button>
-
-        <div className="flex items-center gap-1.5">
+      {/* Mobile Minimal Floating Top Bar (< md) */}
+      <header className="pt-safe z-20 flex shrink-0 items-center justify-between px-4 pb-1.5 md:hidden">
+        {/* Top-left slot: Home chat history ONLY on 'today', Apprentice topics history ONLY on 'apprentice' */}
+        <div className="flex min-w-[40px] items-center">
           {activeView === 'today' && (
             <button
               type="button"
-              onClick={() => setChatHistoryOpen((v) => !v)}
-              className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#e7e0d9] bg-white text-[#44403c] cursor-pointer"
-              title={t.homeChatsTitle}
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label={t.homeChatsTitle}
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#e7e0d9] bg-white/95 text-[#1c1917] copilot-card-shadow transition-transform active:scale-95 cursor-pointer"
             >
-              <PanelLeft className="h-4 w-4" />
+              <span className="flex flex-col items-start gap-[5px]">
+                <span className="block h-[2px] w-4 rounded-full bg-current" />
+                <span className="block h-[2px] w-2.5 rounded-full bg-current" />
+              </span>
+            </button>
+          )}
+          {activeView === 'apprentice' && (
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              aria-label={t.railTopics}
+              title={t.railTopics}
+              className={`flex h-10 w-10 items-center justify-center rounded-full border copilot-card-shadow transition-transform active:scale-95 cursor-pointer ${
+                sidebarOpen
+                  ? 'border-[#1c1917] bg-[#1c1917] text-white'
+                  : 'border-[#e7e0d9] bg-white/95 text-[#1c1917]'
+              }`}
+            >
+              <span className="flex flex-col items-start gap-[5px]">
+                <span className="block h-[2px] w-4 rounded-full bg-current" />
+                <span className="block h-[2px] w-2.5 rounded-full bg-current" />
+              </span>
+            </button>
+          )}
+        </div>
+
+        {(activeView === 'courses' || activeView === 'reader') && (
+          <span className="text-sm font-semibold text-[#1c1917]">
+            {activeView === 'courses' ? t.navCourses : t.navReader}
+          </span>
+        )}
+
+        <div className="flex min-w-[40px] items-center justify-end gap-2">
+          {activeView === 'today' && (
+            <button
+              type="button"
+              onClick={() => {
+                startNewHomeConversation();
+                closeChatHistoryNow();
+              }}
+              aria-label={t.homeNewChat}
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#e7e0d9] bg-white/95 text-[#1c1917] copilot-card-shadow transition-transform active:scale-95 cursor-pointer"
+            >
+              <SquarePen className="h-[18px] w-[18px]" strokeWidth={1.8} />
+            </button>
+          )}
+          {activeView === 'hub' && (
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label={t.settingsTitle}
+              className="relative flex h-10 w-10 items-center justify-center rounded-full border border-[#e7e0d9] bg-white/95 text-[#1c1917] copilot-card-shadow transition-transform active:scale-95 cursor-pointer"
+            >
+              <Settings className="h-[18px] w-[18px]" strokeWidth={1.8} />
+              <span
+                className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-white ${
+                  settings.mode === 'demo' ? 'bg-amber-500' : 'bg-emerald-600'
+                }`}
+              />
             </button>
           )}
           {activeView === 'apprentice' && activeSession && (
-            <>
-              <button
-                type="button"
-                onClick={() => setSidebarOpen((v) => !v)}
-                className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#e7e0d9] bg-white text-[#44403c] cursor-pointer"
-                title={t.railTopics}
-              >
-                <PanelLeft className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={toggleBrainPanel}
-                className={`flex h-8 w-8 items-center justify-center rounded-xl border cursor-pointer ${
-                  effectiveBrainOpen
-                    ? 'border-[#1c1917] bg-[#1c1917] text-white'
-                    : 'border-[#e7e0d9] bg-white text-[#44403c]'
-                }`}
-                title={t.railBrain}
-              >
-                <Network className="h-4 w-4" />
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="relative flex h-8 w-8 items-center justify-center rounded-full bg-[#1c1917] text-white cursor-pointer"
-            title={t.settingsTitle}
-          >
-            <Settings className="h-4 w-4" />
-            <span
-              className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#f3eeea] ${
-                settings.mode === 'demo' ? 'bg-amber-500' : 'bg-emerald-600'
+            <button
+              type="button"
+              onClick={toggleBrainPanel}
+              className={`flex h-10 w-10 items-center justify-center rounded-full border copilot-card-shadow transition-transform active:scale-95 cursor-pointer ${
+                effectiveBrainOpen
+                  ? 'border-[#1c1917] bg-[#1c1917] text-white'
+                  : 'border-[#e7e0d9] bg-white/95 text-[#44403c]'
               }`}
-            />
-          </button>
+              title={t.railBrain}
+            >
+              <Network className="h-[17px] w-[17px]" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -728,8 +954,31 @@ export default function App() {
           )}
         </div>
 
-        {/* Bottom desktop controls + settings */}
+        {/* Bottom desktop controls + Studio + Sync + settings */}
         <div className="flex flex-col items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setStudioModalOpen(true)}
+            title={t.studioTitle}
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-[#6e6760] transition-all duration-200 hover:bg-[#e8e1da] hover:text-[#1c1917] active:scale-95 cursor-pointer"
+          >
+            <FileOutput className="h-[17px] w-[17px]" strokeWidth={1.75} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSyncModalOpen(true)}
+            title={t.syncTitle}
+            className="relative flex h-9 w-9 items-center justify-center rounded-xl text-[#6e6760] transition-all duration-200 hover:bg-[#e8e1da] hover:text-[#1c1917] active:scale-95 cursor-pointer"
+          >
+            <Wifi className="h-[17px] w-[17px]" strokeWidth={1.75} />
+            {(syncConflicts.length > 0 || syncOfflineQueue.length > 0) && (
+              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-500" />
+            )}
+          </button>
+
+          <div className="my-0.5 h-px w-6 bg-[#ded7cf]" />
+
           {isDesktop && (
             <>
               <button
@@ -786,13 +1035,7 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Hover-Expandable Chat History Drawer (Only active in Chat view) */}
-      {isMobileViewport && chatHistoryOpen && activeView === 'today' && (
-        <div
-          onClick={closeChatHistoryNow}
-          className="animate-ea-fade-in fixed inset-0 z-30 bg-[#1c1917]/20 backdrop-blur-[1px] md:hidden"
-        />
-      )}
+      {/* Desktop Hover-Expandable Chat History Drawer (Only active in Chat view >= md) */}
       <aside
         aria-hidden={!(chatHistoryOpen && activeView === 'today')}
         onMouseEnter={
@@ -801,7 +1044,7 @@ export default function App() {
         onMouseLeave={
           !isMobileViewport && activeView === 'today' ? scheduleCloseChatHistory : undefined
         }
-        className={`fixed inset-y-0 left-0 z-[35] flex w-[256px] flex-col border-r border-[#e7e0d9] bg-[#f7f3ee]/98 backdrop-blur-md shadow-[10px_0_28px_-10px_rgba(28,25,23,0.14)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] md:left-[62px] ${
+        className={`fixed inset-y-0 left-[62px] z-[35] hidden w-[256px] flex-col border-r border-[#e7e0d9] bg-[#f7f3ee]/98 backdrop-blur-md shadow-[10px_0_28px_-10px_rgba(28,25,23,0.14)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] md:flex ${
           chatHistoryOpen && activeView === 'today'
             ? 'translate-x-0 opacity-100'
             : 'pointer-events-none -translate-x-3 opacity-0'
@@ -885,18 +1128,27 @@ export default function App() {
           )}
         </div>
 
-        {/* Directional Vertical Slide Stage */}
+        {/* Directional Slide Stage (Vertical on PC rail, Horizontal on Mobile bottom dock) */}
         {stageViews.map((view) => {
           const isExiting = Boolean(isSlidingViews && viewTransition?.from === view);
           const isEntering = Boolean(isSlidingViews && view === displayedView);
+          const dir = viewTransition?.direction;
           const slideClass = isExiting
-            ? viewTransition?.direction === 'up'
+            ? dir === 'up'
               ? 'pointer-events-none absolute inset-0 z-10 animate-gf-slide-out-up'
-              : 'pointer-events-none absolute inset-0 z-10 animate-gf-slide-out-down'
+              : dir === 'down'
+                ? 'pointer-events-none absolute inset-0 z-10 animate-gf-slide-out-down'
+                : dir === 'left'
+                  ? 'pointer-events-none absolute inset-0 z-10 animate-gf-slide-out-left'
+                  : 'pointer-events-none absolute inset-0 z-10 animate-gf-slide-out-right'
             : isEntering
-              ? viewTransition?.direction === 'up'
+              ? dir === 'up'
                 ? 'absolute inset-0 z-20 animate-gf-slide-in-up'
-                : 'absolute inset-0 z-20 animate-gf-slide-in-down'
+                : dir === 'down'
+                  ? 'absolute inset-0 z-20 animate-gf-slide-in-down'
+                  : dir === 'left'
+                    ? 'absolute inset-0 z-20 animate-gf-slide-in-left'
+                    : 'absolute inset-0 z-20 animate-gf-slide-in-right'
               : 'flex-1';
 
           return (
@@ -967,11 +1219,6 @@ export default function App() {
               await createCourse(params);
             }}
             onDeleteCourse={deleteCourse}
-            onAddDocuments={async (courseId, items) => {
-              await addDocumentsToCourse(courseId, items);
-              setImportStatus(t.courseImportedToast(items.length));
-              setTimeout(() => setImportStatus(null), 2600);
-            }}
             onRemoveDocument={removeDocument}
             onOpenDocument={openDocumentInReader}
             onLaunchApprenticeFromDoc={async (courseId, documentId) => {
@@ -1061,33 +1308,55 @@ export default function App() {
               {/* VIEW 4: Signature Electronic Apprentice Workspace (100% Preserved & Enhanced) */}
               {view === 'apprentice' && (
           <>
-            {/* Sliding Left Topics Sidebar */}
+            {/* Sliding Left Topics Sidebar (Overlay drawer on mobile, inline pane on desktop) */}
+            {isMobileViewport && sidebarOpen && (
+              <div
+                onClick={() => setSidebarOpen(false)}
+                className="animate-ea-fade-in fixed inset-0 z-40 bg-[#1c1917]/30 backdrop-blur-[2px] md:hidden"
+              />
+            )}
             <aside
               aria-hidden={!sidebarOpen}
-              className={`ea-drawer-transition shrink-0 overflow-hidden bg-[#f7f3ee] ${
-                sidebarOpen
-                  ? 'w-[244px] border-r border-[#e7e0d9] opacity-100'
-                  : 'pointer-events-none w-0 border-r-0 border-transparent opacity-0'
-              }`}
+              className={
+                isMobileViewport
+                  ? `fixed inset-y-0 left-0 z-50 flex w-[84vw] max-w-[300px] flex-col border-r border-[#e7e0d9] bg-[#faf6f2] shadow-2xl transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      sidebarOpen ? 'translate-x-0' : '-translate-x-full pointer-events-none'
+                    }`
+                  : `ea-drawer-transition shrink-0 overflow-hidden bg-[#f7f3ee] ${
+                      sidebarOpen
+                        ? 'w-[244px] border-r border-[#e7e0d9] opacity-100'
+                        : 'pointer-events-none w-0 border-r-0 border-transparent opacity-0'
+                    }`
+              }
             >
               <div
-                className={`flex h-full w-[244px] flex-col transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                  sidebarOpen ? 'translate-x-0' : '-translate-x-3'
-                }`}
+                className={
+                  isMobileViewport
+                    ? 'pt-safe flex h-full w-full flex-col'
+                    : `flex h-full w-[244px] flex-col transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        sidebarOpen ? 'translate-x-0' : '-translate-x-3'
+                      }`
+                }
               >
                 <div className="flex items-center justify-between border-b border-[#e7e0d9] px-4 py-3.5">
                   <span className="text-xs font-semibold text-[#1c1917]">{t.sidebarTitle}</span>
                   <div className="flex items-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() => void createFreeTalkSession()}
+                      onClick={() => {
+                        void createFreeTalkSession();
+                        if (isMobileViewport) setSidebarOpen(false);
+                      }}
                       className="text-xs font-medium text-[#6e6760] transition-colors hover:text-[#1c1917] cursor-pointer"
                     >
                       {t.sidebarNewFreeTalk}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setNewModalOpen(true)}
+                      onClick={() => {
+                        setNewModalOpen(true);
+                        if (isMobileViewport) setSidebarOpen(false);
+                      }}
                       className="text-xs font-medium text-[#6e6760] transition-colors hover:text-[#1c1917] cursor-pointer"
                     >
                       {t.sidebarNewTopic}
@@ -1107,7 +1376,10 @@ export default function App() {
                       return (
                         <div
                           key={s.id}
-                          onClick={() => selectSession(s.id)}
+                          onClick={() => {
+                            selectSession(s.id);
+                            if (isMobileViewport) setSidebarOpen(false);
+                          }}
                           className={`group flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition-all duration-200 cursor-pointer ${
                             active
                               ? 'bg-white text-[#1c1917] copilot-card-shadow'
@@ -1218,7 +1490,14 @@ export default function App() {
               )}
 
               {!activeSession ? (
-                <div className="animate-ea-fade-up flex min-h-0 flex-1 flex-col items-center justify-center px-6">
+                <div
+                  ref={apprenticeLandingStageRef}
+                  className="animate-ea-fade-up flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-[68px] md:pb-0"
+                >
+                  <div
+                    ref={apprenticeLandingBodyRef}
+                    className="flex w-full flex-col items-center will-change-transform"
+                  >
                   <div className="mb-3 animate-ea-float">
                     <ApprenticeMark emotion="curious" stage="blank" size={56} />
                   </div>
@@ -1234,7 +1513,7 @@ export default function App() {
                       setLandingDraft('');
                       void createFreeTalkSession({ initialMessage: text });
                     }}
-                    className="w-full max-w-[640px] rounded-[24px] bg-white px-4 pt-3.5 pb-3 copilot-composer-shadow"
+                    className="w-full max-w-[640px] rounded-[22px] bg-white px-3.5 pt-2.5 pb-2 copilot-composer-shadow"
                   >
                     <textarea
                       value={landingDraft}
@@ -1251,9 +1530,9 @@ export default function App() {
                       placeholder={t.landingPlaceholder}
                       rows={2}
                       disabled={isTeaching}
-                      className="w-full resize-none bg-transparent px-1 text-[15px] leading-relaxed text-[#1c1917] placeholder:text-[#9b938b] focus:outline-none disabled:opacity-60"
+                      className="w-full max-h-[44px] resize-none bg-transparent px-1 text-[14.5px] leading-[1.35] text-[#1c1917] placeholder:text-[#9b938b] focus:outline-none disabled:opacity-60"
                     />
-                    <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
                       <span className="rounded-full bg-[#f3eeea] px-2.5 py-1 text-[11px] font-medium text-[#57534e]">
                         {t.landingModeBadge}
                       </span>
@@ -1289,6 +1568,7 @@ export default function App() {
                       <Upload className="h-3.5 w-3.5" />
                       {t.landingImport}
                     </button>
+                  </div>
                   </div>
                 </div>
               ) : (
@@ -1393,7 +1673,21 @@ export default function App() {
               </div>
             )}
 
-            {/* Resizable Right Brain Inspector Pane (Overlay on mobile, side pane on desktop) */}
+            {/* Resizable Right Brain Inspector Pane (Smooth slide-in/out drawer on mobile, resizable side pane on desktop) */}
+            {isMobileViewport && apprenticeMounted && activeSession && (
+              <div
+                onClick={() => {
+                  setUserToggledBrain(true);
+                  setBrainPanelOpen(false);
+                }}
+                aria-hidden={!effectiveBrainOpen}
+                className={`fixed inset-0 z-40 bg-[#1c1917]/28 transition-opacity duration-300 ${
+                  effectiveBrainOpen
+                    ? 'opacity-100 pointer-events-auto'
+                    : 'opacity-0 pointer-events-none'
+                }`}
+              />
+            )}
             <aside
               aria-hidden={!effectiveBrainOpen}
               style={
@@ -1403,9 +1697,11 @@ export default function App() {
               }
               className={
                 isMobileViewport
-                  ? effectiveBrainOpen
-                    ? 'fixed inset-0 z-40 flex flex-col bg-[#f7f3ee]'
-                    : 'hidden'
+                  ? `fixed inset-y-0 right-0 z-50 flex w-[92vw] max-w-[440px] flex-col border-l border-[#e7e0d9] bg-[#f7f3ee] shadow-2xl transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      effectiveBrainOpen
+                        ? 'translate-x-0 pointer-events-auto'
+                        : 'translate-x-full pointer-events-none'
+                    }`
                   : `shrink-0 overflow-hidden bg-[#f7f3ee] ${
                       isResizingBrain ? 'transition-none' : 'ea-drawer-transition'
                     } ${effectiveBrainOpen ? 'opacity-100' : 'pointer-events-none opacity-0'}`
@@ -1414,10 +1710,14 @@ export default function App() {
               <div
                 style={isMobileViewport ? undefined : { width: clampedBrainWidth }}
                 className={`flex h-full flex-col ${
-                  isResizingBrain || isMobileViewport
-                    ? 'transition-none'
-                    : 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                } ${effectiveBrainOpen ? 'translate-x-0' : 'translate-x-4'}`}
+                  isMobileViewport
+                    ? 'pt-safe'
+                    : `${
+                        isResizingBrain
+                          ? 'transition-none'
+                          : 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                      } ${effectiveBrainOpen ? 'translate-x-0' : 'translate-x-4'}`
+                }`}
               >
                 {activeSession && (
                   <>
@@ -1459,48 +1759,212 @@ export default function App() {
             </aside>
           </>
         )}
+              {/* VIEW 5: Mobile 2-Column Bento Hub */}
+              {view === 'hub' && (
+                <MobileHubView
+                  courses={courses}
+                  documents={documents}
+                  annotations={annotations}
+                  captures={captures}
+                  sessions={sessions}
+                  conversations={homeConversations}
+                  isAnalyzingCapture={isAnalyzingCapture}
+                  mobileKeyboardOpen={isMobileViewport && mobileKeyboardOpen}
+                  onOpenCourses={() => setActiveView('courses')}
+                  onOpenReader={() => setActiveView('reader')}
+                  onOpenDocument={openDocumentInReader}
+                  onOpenSession={selectSession}
+                  onOpenConversation={selectHomeConversation}
+                  onInspectCapture={(captureId) => openCaptureInspector(captureId)}
+                  onCaptureBoardPhoto={async ({ courseId, imageDataUrl, fileName }) => {
+                    await captureBoardImage({
+                      courseId,
+                      imageDataUrl,
+                      fileName,
+                      kind: 'board_photo',
+                      openInspector: true,
+                    });
+                  }}
+                  onOpenSync={() => setSyncModalOpen(true)}
+                  onOpenStudio={() => setStudioModalOpen(true)}
+                />
+              )}
             </div>
           );
         })}
       </div>
 
-      {/* Mobile Bottom 4-Tab Navigation Bar (< md) */}
-      <nav className="pb-safe z-30 flex shrink-0 items-center justify-around border-t border-[#e7e0d9] bg-white/95 px-2 pt-1.5 backdrop-blur-xs md:hidden">
-        {primaryNavItems.map((item) => {
-          const Icon = item.icon;
-          const active = activeView === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveView(item.id)}
-              className={`relative flex min-w-[64px] flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 transition-colors cursor-pointer ${
-                active ? 'text-[#1c1917]' : 'text-[#9b938b]'
-              }`}
+      {/* Mobile Fixed Overlay 3-Slot Swipeable Pill Bottom Dock (< md)
+          Anchored via frozen screen-bottom top Y so it stays always visible, never flashes on tap,
+          and remains naturally behind the rising soft keyboard without lifting up */}
+      {(() => {
+        const activeDockIndex =
+          activeView === 'today' ? 0 : activeView === 'apprentice' ? 1 : 2;
+
+        const handleDockPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+          dockSwipeStartRef.current = {
+            x: e.clientX,
+            y: e.clientY,
+            activeIndex: activeDockIndex,
+          };
+          suppressDockClickRef.current = false;
+          setDockDragX(0);
+        };
+
+        const handleDockPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+          const start = dockSwipeStartRef.current;
+          if (!start) return;
+          const dx = e.clientX - start.x;
+          const dy = e.clientY - start.y;
+          if (!dockDragging && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+            setDockDragging(true);
+            suppressDockClickRef.current = true;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore pointer capture unsupported
+            }
+          }
+          if (dockDragging || (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy))) {
+            const slotWidth = (dockTrackRef.current?.clientWidth ?? 300) / 3;
+            const minDrag = -start.activeIndex * slotWidth;
+            const maxDrag = (2 - start.activeIndex) * slotWidth;
+            setDockDragX(Math.max(minDrag, Math.min(maxDrag, dx)));
+          }
+        };
+
+        const finishDockSwipe = (e: React.PointerEvent<HTMLDivElement>) => {
+          const start = dockSwipeStartRef.current;
+          if (!start) return;
+          const dx = e.clientX - start.x;
+          dockSwipeStartRef.current = null;
+          setDockDragging(false);
+          setDockDragX(0);
+
+          const slotWidth = (dockTrackRef.current?.clientWidth ?? 300) / 3;
+          let targetIdx = start.activeIndex;
+          if (dx > Math.max(28, slotWidth * 1.15)) {
+            targetIdx = Math.min(2, start.activeIndex + 2);
+          } else if (dx > 28) {
+            targetIdx = Math.min(2, start.activeIndex + 1);
+          } else if (dx < -Math.max(28, slotWidth * 1.15)) {
+            targetIdx = Math.max(0, start.activeIndex - 2);
+          } else if (dx < -28) {
+            targetIdx = Math.max(0, start.activeIndex - 1);
+          }
+
+          if (targetIdx !== start.activeIndex) {
+            setActiveView(MOBILE_DOCK_SLOTS[targetIdx]);
+          }
+        };
+
+        return (
+          <nav
+            style={{ top: `${mobileDockAnchorY}px` }}
+            className="pb-safe fixed inset-x-0 z-30 flex -translate-y-full items-center justify-center bg-[#faf6f2]/95 px-6 pt-1.5 pb-2 backdrop-blur-xs md:hidden"
+          >
+            <div
+              ref={dockTrackRef}
+              onPointerDown={handleDockPointerDown}
+              onPointerMove={handleDockPointerMove}
+              onPointerUp={finishDockSwipe}
+              onPointerCancel={finishDockSwipe}
+              className="touch-none relative grid w-full max-w-[320px] grid-cols-3 items-center select-none"
             >
-              <div
-                className={`flex h-7 w-11 items-center justify-center rounded-full transition-colors ${
-                  active ? 'bg-[#1c1917] text-white' : ''
+              {/* Animated sliding active pill */}
+              <span
+                aria-hidden="true"
+                style={{
+                  transform: `translate3d(calc(${activeDockIndex * 100}% + ${dockDragX}px), 0, 0)`,
+                }}
+                className={`pointer-events-none absolute inset-y-0 left-0 flex w-1/3 items-center justify-center ${
+                  dockDragging
+                    ? 'transition-none'
+                    : 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
                 }`}
               >
-                <Icon
-                  className={`h-4 w-4 ${
-                    item.id === 'apprentice' && active ? 'text-amber-300' : ''
-                  }`}
-                />
-              </div>
-              <span className="text-[10px] font-semibold">{item.label}</span>
-              {item.badge && (
-                <span
-                  className={`absolute right-3 top-1 h-2 w-2 rounded-full ${
-                    item.id === 'apprentice' ? 'bg-rose-500' : 'bg-amber-500'
-                  }`}
-                />
-              )}
-            </button>
-          );
-        })}
-      </nav>
+                <span className="h-10 w-16 rounded-full bg-[#1c1917] copilot-card-shadow" />
+              </span>
+
+              {(
+                [
+                  {
+                    id: 'today' as const,
+                    icon: Home,
+                    label: t.navChat,
+                    active: activeDockIndex === 0,
+                    badge: false,
+                  },
+                  {
+                    id: 'apprentice' as const,
+                    icon: Brain,
+                    label: t.navApprentice,
+                    active: activeDockIndex === 1,
+                    badge: activeBlamedRuleIds.length > 0 ? 'rose' : false,
+                  },
+                  {
+                    id: 'hub' as const,
+                    icon: LayoutGrid,
+                    label: t.navHub,
+                    active: activeDockIndex === 2,
+                    badge: syncConflicts.length > 0 ? 'amber' : false,
+                  },
+                ] as const
+              ).map((slot) => {
+                const Icon = slot.icon;
+                return (
+                  <button
+                    key={slot.id}
+                    type="button"
+                    aria-label={slot.label}
+                    onClick={() => {
+                      if (suppressDockClickRef.current) {
+                        suppressDockClickRef.current = false;
+                        return;
+                      }
+                      setActiveView(slot.id);
+                    }}
+                    className={`relative z-10 mx-auto flex h-10 w-16 items-center justify-center rounded-full transition-colors duration-200 active:scale-95 cursor-pointer ${
+                      slot.active ? 'text-white' : 'text-[#6e6760] hover:text-[#1c1917]'
+                    }`}
+                  >
+                    <Icon
+                      className={`h-[20px] w-[20px] transition-colors duration-200 ${
+                        slot.id === 'apprentice' && slot.active ? 'text-amber-300' : ''
+                      }`}
+                      strokeWidth={1.9}
+                    />
+                    {slot.badge && (
+                      <span
+                        className={`absolute right-3.5 top-2 h-2 w-2 rounded-full ${
+                          slot.badge === 'rose' ? 'bg-rose-500 animate-pulse' : 'bg-amber-500'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        );
+      })()}
+
+      {/* Mobile Full-Height Home Chat History Drawer (< md, active only on 'today') */}
+      <MobileDrawer
+        open={mobileDrawerOpen && activeView === 'today'}
+        conversations={homeConversations}
+        activeConversationId={activeHomeConversationId}
+        onClose={() => setMobileDrawerOpen(false)}
+        onSelectConversation={selectHomeConversation}
+        onNewConversation={() => {
+          startNewHomeConversation();
+          setActiveView('today');
+        }}
+        onTogglePinConversation={(id) => void togglePinHomeConversation(id)}
+        onRenameConversation={renameHomeConversation}
+        onDeleteConversation={(id) => void deleteHomeConversation(id)}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
 
       {/* Modals */}
       <NewSessionModal
@@ -1544,6 +2008,37 @@ export default function App() {
         onLaunchApprentice={async (captureId) => {
           await launchApprenticeFromCapture(captureId);
         }}
+      />
+
+      <SyncRelayModal
+        open={syncModalOpen}
+        currentHandoff={currentHandoff}
+        latestCapture={captures[0] ?? null}
+        activeSession={activeSession}
+        offlineQueue={syncOfflineQueue}
+        conflicts={syncConflicts}
+        onClose={() => setSyncModalOpen(false)}
+        onReceiveEnvelope={async (env) => {
+          const msg = await receiveSyncEnvelope(env);
+          setImportStatus(msg);
+          setTimeout(() => setImportStatus(null), 3500);
+          return msg;
+        }}
+        onQueueEnvelope={queueSyncEnvelope}
+        onSetOfflineQueue={setSyncOfflineQueue}
+        onResolveConflict={resolveSyncConflict}
+      />
+
+      <StudioModal
+        open={studioModalOpen}
+        courses={courses}
+        activeCourseId={activeCourseId}
+        documents={documents}
+        annotations={annotations}
+        captures={captures}
+        sessions={sessions}
+        onClose={() => setStudioModalOpen(false)}
+        onSaveArtifact={saveStudioArtifact}
       />
     </div>
   );

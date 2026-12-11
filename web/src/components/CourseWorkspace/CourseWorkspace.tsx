@@ -18,7 +18,6 @@ import {
   Sparkles,
   Square,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -28,11 +27,6 @@ import type {
   StudyAnnotation,
   StudyCapture,
 } from '@core/index.js';
-import {
-  ACCEPTED_DOCUMENT_EXTENSIONS,
-  parseUploadedFileWithBinary,
-  type ParsedDocumentWithBinary,
-} from '../../core/documents/parser.js';
 import { useI18n } from '../../i18n/index.js';
 import {
   ACCEPTED_IMAGE_EXTENSIONS,
@@ -60,7 +54,6 @@ interface CourseWorkspaceProps {
     description?: string;
   }) => Promise<void>;
   onDeleteCourse: (courseId: string) => Promise<void>;
-  onAddDocuments: (courseId: string, items: ParsedDocumentWithBinary[]) => Promise<void>;
   onRemoveDocument: (documentId: string) => Promise<void>;
   onOpenDocument: (documentId: string, location?: string | null) => void;
   onLaunchApprenticeFromDoc: (courseId: string, documentId: string) => Promise<void>;
@@ -115,7 +108,6 @@ export function CourseWorkspace({
   onSelectCourse,
   onCreateCourse,
   onDeleteCourse,
-  onAddDocuments,
   onRemoveDocument,
   onOpenDocument,
   onLaunchApprenticeFromDoc,
@@ -146,13 +138,11 @@ export function CourseWorkspace({
   const [newName, setNewName] = useState('');
   const [newCategory, setNewCategory] = useState<CourseCategory>('stem');
   const [newColor, setNewColor] = useState<string>(COURSE_COLORS[0]);
-  const [uploading, setUploading] = useState(false);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const [noteTitle, setNoteTitle] = useState('');
   const [noteBody, setNoteBody] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [interimVoice, setInterimVoice] = useState('');
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const boardPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const voiceCtrlRef = useRef<VoiceDictationController | null>(null);
 
@@ -209,23 +199,6 @@ export function CourseWorkspace({
     setNewName('');
     setNewColor(COURSE_COLORS[0]);
     setCreateOpen(false);
-  };
-
-  const handleUploadFiles = async (fileList: FileList | null) => {
-    if (!activeCourse || !fileList || fileList.length === 0) return;
-    setUploading(true);
-    setUploadErr(null);
-    try {
-      const items: ParsedDocumentWithBinary[] = [];
-      for (const file of Array.from(fileList)) {
-        items.push(await parseUploadedFileWithBinary(file));
-      }
-      await onAddDocuments(activeCourse.id, items);
-    } catch (err) {
-      setUploadErr(err instanceof Error ? err.message : String(err));
-    } finally {
-      setUploading(false);
-    }
   };
 
   const handleSaveNote = async (e: React.FormEvent) => {
@@ -302,9 +275,9 @@ export function CourseWorkspace({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      <aside className="shrink-0 border-b border-[#e7e0d9] bg-[#f7f3ee] md:w-[244px] md:border-r md:border-b-0">
-        <div className="flex items-center justify-between border-b border-[#e7e0d9] px-4 py-3">
+    <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden md:flex-row">
+      <aside className="w-full min-w-0 shrink-0 overflow-hidden border-b border-[#e7e0d9] bg-[#f7f3ee] md:w-[244px] md:border-r md:border-b-0">
+        <div className="flex items-center justify-between border-b border-[#e7e0d9] px-4 py-2.5 md:py-3">
           <span className="text-xs font-semibold text-[#1c1917]">{t.courseHeading}</span>
           <button
             type="button"
@@ -316,25 +289,27 @@ export function CourseWorkspace({
           </button>
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto p-2 md:flex-col md:overflow-x-visible md:overflow-y-auto">
+        <div className="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain px-3 py-2.5 md:flex-col md:items-stretch md:gap-1.5 md:overflow-x-visible md:overflow-y-auto md:p-2">
           {courses.map((course) => {
             const active = course.id === activeCourse?.id;
             return (
               <div
                 key={course.id}
                 onClick={() => onSelectCourse(course.id)}
-                className={`group flex shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-2.5 transition-colors cursor-pointer ${
+                className={`group flex shrink-0 items-center justify-between gap-2 rounded-full border px-3 py-1.5 transition-colors cursor-pointer md:rounded-xl md:border-0 md:px-3 md:py-2.5 ${
                   active
-                    ? 'bg-white text-[#1c1917] copilot-card-shadow'
-                    : 'text-[#57534e] hover:bg-[#efeae4]'
+                    ? 'border-[#1c1917] bg-[#1c1917] text-white md:bg-white md:text-[#1c1917] md:copilot-card-shadow'
+                    : 'border-[#e7e0d9] bg-white text-[#57534e] hover:bg-[#efeae4] md:bg-transparent'
                 }`}
               >
-                <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex min-w-0 items-center gap-2 md:gap-2.5">
                   <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    className="h-2 w-2 shrink-0 rounded-full md:h-2.5 md:w-2.5"
                     style={{ backgroundColor: course.accentColor }}
                   />
-                  <span className="truncate text-xs font-medium">{course.name}</span>
+                  <span className="max-w-[140px] truncate whitespace-nowrap text-xs font-medium md:max-w-none">
+                    {course.name}
+                  </span>
                 </div>
                 {courses.length > 1 && (
                   <button
@@ -355,48 +330,19 @@ export function CourseWorkspace({
         </div>
       </aside>
 
-      {/* Main scroll area with stable scrollbar gutter to prevent horizontal layout jitter */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable] px-4 py-5 sm:px-7 sm:py-6">
-        <div className="mx-auto w-full max-w-[860px] space-y-5 pb-10">
+      {/* Main scroll area with strict min-w-0 & overflow-x-hidden so cards fit narrow mobile screens */}
+      <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable] px-3.5 py-4 sm:px-7 sm:py-6">
+        <div className="mx-auto w-full min-w-0 max-w-[860px] space-y-4 sm:space-y-5 pb-24 md:pb-10">
           {activeCourse && (
             <>
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span
-                    className="h-3.5 w-3.5 shrink-0 rounded-full ring-2 ring-white shadow-xs"
-                    style={{ backgroundColor: activeCourse.accentColor }}
-                  />
-                  <h1 className="truncate text-xl font-bold tracking-tight text-[#1c1917] sm:text-2xl">
-                    {activeCourse.name}
-                  </h1>
-                </div>
-
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1c1917] copilot-card-shadow transition-colors hover:border-[#1c1917] disabled:opacity-50 cursor-pointer"
-                  >
-                    {uploading ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="h-3.5 w-3.5" />
-                    )}
-                    {t.courseImportBtn}
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    accept={ACCEPTED_DOCUMENT_EXTENSIONS}
-                    onChange={(e) => {
-                      void handleUploadFiles(e.target.files);
-                      e.target.value = '';
-                    }}
-                    className="hidden"
-                  />
-                </div>
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className="h-3.5 w-3.5 shrink-0 rounded-full ring-2 ring-white shadow-xs"
+                  style={{ backgroundColor: activeCourse.accentColor }}
+                />
+                <h1 className="min-w-0 truncate text-lg font-bold tracking-tight text-[#1c1917] sm:text-2xl">
+                  {activeCourse.name}
+                </h1>
               </div>
 
               {uploadErr && (
@@ -462,37 +408,29 @@ export function CourseWorkspace({
               {subTab === 'docs' && (
                 <div className="space-y-3">
                   {courseDocs.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-[#d6cec6] bg-white/70 p-10 text-center">
+                    <div className="rounded-2xl border border-dashed border-[#d6cec6] bg-white/70 p-8 text-center">
                       <FileText className="mx-auto h-7 w-7 text-[#a8a29e]" />
                       <div className="mt-2 text-xs font-medium text-[#6e6760]">
                         {t.courseEmptyDocs}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#1c1917] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#332e2b] cursor-pointer"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        {t.courseImportEmptyBtn}
-                      </button>
                     </div>
                   ) : (
                     courseDocs.map((doc) => (
                       <div
                         key={doc.id}
-                        className="rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow transition-colors hover:border-[#cfc6bd]"
+                        className="min-w-0 overflow-hidden rounded-2xl border border-[#e7e0d9] bg-white p-3.5 sm:p-4 copilot-card-shadow transition-colors hover:border-[#cfc6bd]"
                       >
-                        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                        <div className="flex min-w-0 flex-col justify-between gap-3 sm:flex-row sm:items-start">
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="rounded bg-[#f3eeea] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#44403c]">
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+                              <span className="shrink-0 rounded bg-[#f3eeea] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#44403c]">
                                 {doc.fileType}
                               </span>
-                              <h3 className="truncate text-sm font-semibold text-[#1c1917]">
+                              <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-[#1c1917]">
                                 {doc.fileName}
                               </h3>
                               {doc.pageCount && (
-                                <span className="font-mono text-[10.5px] text-[#9b938b]">
+                                <span className="shrink-0 font-mono text-[10.5px] text-[#9b938b]">
                                   {doc.pageCount}p
                                 </span>
                               )}
@@ -505,7 +443,7 @@ export function CourseWorkspace({
                                     key={kp.id}
                                     type="button"
                                     onClick={() => onOpenDocument(doc.id, kp.location)}
-                                    className="rounded-lg border border-[#ece6df] bg-[#faf6f2] px-2 py-1 text-[11px] text-[#44403c] transition-colors hover:border-[#1c1917] hover:bg-white cursor-pointer"
+                                    className="max-w-full truncate rounded-lg border border-[#ece6df] bg-[#faf6f2] px-2 py-1 text-[11px] text-[#44403c] transition-colors hover:border-[#1c1917] hover:bg-white cursor-pointer"
                                   >
                                     {kp.title}
                                   </button>
@@ -514,7 +452,7 @@ export function CourseWorkspace({
                             )}
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-2">
+                          <div className="flex shrink-0 flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => onOpenDocument(doc.id)}

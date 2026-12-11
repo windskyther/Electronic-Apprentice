@@ -173,6 +173,58 @@ export function subscribeMiniWindowClosed(onClosed: () => void): () => void {
   };
 }
 
+export interface LanSyncStatus {
+  running: boolean;
+  ip: string;
+  port: number;
+  pin: string;
+  deviceName: string;
+  queuedOutgoing: number;
+}
+
+export async function startDesktopLanSync(): Promise<LanSyncStatus | null> {
+  if (!isTauriRuntime()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<LanSyncStatus>('start_lan_sync');
+}
+
+export async function stopDesktopLanSync(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('stop_lan_sync');
+}
+
+export async function getDesktopLanSyncStatus(): Promise<LanSyncStatus | null> {
+  if (!isTauriRuntime()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<LanSyncStatus>('get_lan_sync_status');
+}
+
+export async function publishDesktopLanEnvelope(payloadJson: string): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<number>('publish_lan_envelope', { payloadJson });
+}
+
+export function subscribeDesktopLanIncoming(onPayloadJson: (json: string) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let unlistenFn: (() => void) | null = null;
+  void import('@tauri-apps/api/event').then(async ({ listen }) => {
+    if (disposed) return;
+    unlistenFn = await listen<string>('gf-lan-incoming', (event) => {
+      if (typeof event.payload === 'string') {
+        onPayloadJson(event.payload);
+      }
+    });
+    if (disposed && unlistenFn) unlistenFn();
+  });
+  return () => {
+    disposed = true;
+    if (unlistenFn) unlistenFn();
+  };
+}
+
 export interface OllamaDetectResult {
   ok: boolean;
   models: string[];

@@ -12,3 +12,6 @@ export * from './study/review.js';
 export * from './study/assist.js';
 export * from './study/router.js';
 export * from './study/capture.js';
+export * from './study/sync.js';
+export * from './study/studio.js';
+export * from './privacy/redact.js';

@@ -57,6 +57,7 @@ export interface HomeConversation {
   id: string;
   title: string;
   messages: HomeChatMessage[];
+  pinned?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -73,6 +74,7 @@ export interface AppSettings {
   visionModel?: string;
   ttsVoiceURI?: string;
   ttsRate?: number;
+  privacyRedact?: boolean;
   temperature: number;
 }
 
@@ -86,6 +88,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   visionModel: '',
   ttsVoiceURI: '',
   ttsRate: 1.05,
+  privacyRedact: true,
   temperature: 0.2,
 };
 

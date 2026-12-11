@@ -7,6 +7,7 @@ import {
   BrainExtractionPatchSchema,
   CaptureEngine,
   DemoSimulatorClient,
+  LanDirectAdapter,
   OpenAICompatibleClient,
   StudyAssistEngine,
   StudyRouterEngine,
@@ -15,15 +16,21 @@ import {
   applyUncertainSpanFix,
   buildApprenticeTeachMessages,
   buildStudyMaterialDigest,
+  buildTraceableStudioArtifact,
   chunkDocumentSections,
   computeDocumentCoverage,
   createEmptyBrain,
   createReviewCard,
+  detectCaptureConflict,
+  enqueueSyncEnvelope,
   extractJsonObject,
   extractStreamingJsonStringField,
   findCrossCourseConnections,
+  flushOfflineQueue,
   getMessageText,
   parseDocxArrayBuffer,
+  redactSensitiveText,
+  resolveCaptureConflict,
   resolveCompletionsUrl,
   retrieveRelevantExcerpts,
   scheduleNextReview,
@@ -35,6 +42,8 @@ import {
   type ExamQuestion,
   type LLMClient,
   type ReferenceDocument,
+  type StudyCapture,
+  type SyncEnvelope,
 } from '../src/core/index.js';
 import { buildStarterCourseBundles } from '../src/presets/courses.js';
 
@@ -1150,5 +1159,201 @@ describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist
     );
     expect(demoPartials.length).toBeGreaterThan(2);
     expect(demoPartials[demoPartials.length - 1]).toBe(demoRes.reply);
+  });
+
+  it('redacts PII on-device before outgoing LLM API calls when privacyRedact is enabled', async () => {
+    const raw =
+      '我的学号：2023001889，手机号 13812345678，邮箱 alice@nju.edu.cn，身份证 32010220030101123X，请问归并排序时间复杂度？';
+    const redacted = redactSensitiveText(raw);
+    expect(redacted.count).toBe(4);
+    expect(redacted.text).not.toContain('13812345678');
+    expect(redacted.text).not.toContain('alice@nju.edu.cn');
+    expect(redacted.text).not.toContain('32010220030101123X');
+    expect(redacted.text).not.toContain('2023001889');
+    expect(redacted.text).toContain('归并排序时间复杂度');
+
+    let outgoingPayload = '';
+    const mockFetch: typeof fetch = async (_url, init) => {
+      outgoingPayload = String(init?.body ?? '');
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"reply":"O(n log n)","route":"none","autoNavigate":false}' } }],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const client = new OpenAICompatibleClient({
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'sk-test',
+      model: 'deepseek-chat',
+      privacyRedact: true,
+      fetchImpl: mockFetch,
+    });
+
+    const decision = await new StudyRouterEngine(client).route({
+      userText: raw,
+      attachedFiles: [],
+      courses: [],
+      documents: [],
+      sessions: [],
+      knowledgeHits: [],
+    });
+    expect(decision.reply).toBe('O(n log n)');
+    expect(outgoingPayload).not.toContain('13812345678');
+    expect(outgoingPayload).not.toContain('alice@nju.edu.cn');
+    expect(outgoingPayload).not.toContain('32010220030101123X');
+    expect(outgoingPayload).toContain('[PHONE_1]');
+  });
+
+  it('handles LAN Direct sync, offline retry queue, and side-by-side conflict merge', async () => {
+    const localCap: StudyCapture = {
+      id: 'cap_sync_1',
+      courseId: 'course_stem_calculus',
+      kind: 'board_photo',
+      title: '泰勒展开板书',
+      rawText: 'e^x = 1 + x + x^2/2 + o(x^2)',
+      extractedMarkdown: '本地修订：$e^x = 1 + x + x^2/2 + o(x^2)$',
+      uncertainSpans: [],
+      verified: true,
+      createdAt: 1000,
+      updatedAt: 2000,
+    };
+    const remoteCap: StudyCapture = {
+      ...localCap,
+      extractedMarkdown: '手机拍板书补充：$R_n(x)$ 拉格朗日余项',
+      updatedAt: 2500,
+    };
+
+    const conflict = detectCaptureConflict(localCap, remoteCap);
+    expect(conflict).not.toBeNull();
+
+    const keptLocal = resolveCaptureConflict(localCap, conflict!.remoteCapture, 'keep_local');
+    expect(keptLocal.extractedMarkdown).toBe(localCap.extractedMarkdown);
+
+    const usedRemote = resolveCaptureConflict(localCap, conflict!.remoteCapture, 'use_remote');
+    expect(usedRemote.extractedMarkdown).toBe(remoteCap.extractedMarkdown);
+
+    const merged = resolveCaptureConflict(localCap, conflict!.remoteCapture, 'merge_both');
+    expect(merged.extractedMarkdown).toContain('本地修订');
+    expect(merged.extractedMarkdown).toContain('拉格朗日余项');
+
+    // LAN Direct adapter connect + push + pull + offline queue flush
+    const pushedOnServer: SyncEnvelope[] = [];
+    let serverOnline = false;
+    const mockLanFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/sync/info')) {
+        return new Response(
+          JSON.stringify({
+            deviceName: 'StudyPC',
+            ip: '192.168.1.5',
+            port: 17890,
+            authOk: true,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/api/sync/push')) {
+        if (!serverOnline) throw new Error('network down');
+        pushedOnServer.push(JSON.parse(String(init?.body ?? '{}')) as SyncEnvelope);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.endsWith('/api/sync/pull')) {
+        return new Response(JSON.stringify({ envelopes: pushedOnServer }), { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const lan = new LanDirectAdapter(mockLanFetch);
+    const peer = await lan.connect({ host: '192.168.1.5', port: 17890, pin: '4821' });
+    expect(peer.name).toBe('StudyPC');
+
+    const env: SyncEnvelope = {
+      id: 'env_1',
+      kind: 'capture_push',
+      sourceDevice: 'Android',
+      createdAt: 3000,
+      capture: remoteCap,
+    };
+    const offlineAttempt = await lan.sendEnvelope(env);
+    expect(offlineAttempt.ok).toBe(false);
+    expect(offlineAttempt.queued).toBe(true);
+
+    let queue = enqueueSyncEnvelope([], env);
+    expect(queue).toHaveLength(1);
+
+    serverOnline = true;
+    const flushed = await flushOfflineQueue(queue, lan);
+    expect(flushed.sentIds).toEqual(['env_1']);
+    expect(flushed.remaining).toHaveLength(0);
+
+    const pulled = await lan.pullEnvelopes();
+    expect(pulled).toHaveLength(1);
+    expect(pulled[0].capture?.id).toBe('cap_sync_1');
+  });
+
+  it('builds traceable Studio artifacts (review guide, mistake log, lab report) with numbered citations', () => {
+    const bundles = buildStarterCourseBundles(1_700_000_000_000);
+    const calc = bundles[0];
+    const brain = createEmptyBrain('高等数学', '小悟', 'b_studio');
+    const mockSession = {
+      id: 's_studio',
+      title: '泰勒公式排雷',
+      brain,
+      examHistory: [
+        {
+          id: 'ex_1',
+          question: {
+            prompt: '用佩亚诺余项估算 e^{0.5} 的具体误差上限',
+            referenceAnswer: '应使用拉格朗日余项进行定量误差上界估计',
+          },
+          diagnosis: {
+            isCorrect: false,
+            score: 40,
+            verdict: '余项选错',
+            misconceptionSummary: '将佩亚诺余项误用于定量误差估计，应使用拉格朗日余项',
+            suggestedTeachingHint: '区分局部极限与定量误差界',
+          },
+        },
+      ],
+    };
+
+    const guide = buildTraceableStudioArtifact({
+      course: calc.course,
+      kind: 'review_guide',
+      documents: calc.documents,
+      annotations: calc.annotations,
+      captures: [],
+      sessions: [mockSession],
+      language: 'zh',
+    });
+    expect(guide.citations.length).toBeGreaterThan(0);
+    expect(guide.contentMarkdown).toContain('[1]');
+    expect(guide.contentMarkdown).toContain('拉格朗日余项');
+
+    const mistakes = buildTraceableStudioArtifact({
+      course: calc.course,
+      kind: 'mistake_book',
+      documents: calc.documents,
+      annotations: calc.annotations,
+      captures: [],
+      sessions: [mockSession],
+      language: 'en',
+    });
+    expect(mistakes.contentMarkdown).toContain('Mistake');
+    expect(mistakes.contentMarkdown).toContain('拉格朗日余项');
+
+    const lab = buildTraceableStudioArtifact({
+      course: calc.course,
+      kind: 'report_draft',
+      documents: calc.documents,
+      annotations: calc.annotations,
+      captures: [],
+      sessions: [mockSession],
+      language: 'zh',
+    });
+    expect(lab.contentMarkdown).toContain('实验报告');
+    expect(lab.contentMarkdown).toContain('[1]');
   });
 });

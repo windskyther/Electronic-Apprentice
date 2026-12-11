@@ -13,11 +13,15 @@ import {
   computeGraphMasteryScore,
   createEmptyBrain,
   createReviewCard,
+  detectCaptureConflict,
+  enqueueSyncEnvelope,
+  resolveCaptureConflict,
   retrieveRelevantExcerpts,
   scheduleNextReview,
   searchKnowledgeBase,
   type AssistMode,
   type CaptureKind,
+  type ConflictResolutionStrategy,
   type Course,
   type CourseCategory,
   type ExamQuestion,
@@ -36,6 +40,8 @@ import {
   type StudyArtifact,
   type StudyCapture,
   type StudyConnection,
+  type SyncConflictItem,
+  type SyncEnvelope,
 } from '@core/index.js';
 import { PRESET_SCENARIOS } from '../presets/index.js';
 import { buildStarterCourseBundles } from '../presets/courses.js';
@@ -51,7 +57,7 @@ import {
 } from './db.js';
 import { z } from 'zod';
 
-export type AppView = 'today' | 'courses' | 'reader' | 'apprentice';
+export type AppView = 'today' | 'courses' | 'reader' | 'apprentice' | 'hub';
 export type WorkspaceTab = 'chat' | 'exam';
 
 interface AppState {
@@ -70,6 +76,8 @@ interface AppState {
   homeConversations: HomeConversation[];
   activeHomeConversationId: string | null;
   homeMessages: HomeChatMessage[];
+  syncOfflineQueue: SyncEnvelope[];
+  syncConflicts: SyncConflictItem[];
 
   // Signature Electronic Apprentice entities
   sessions: StudySession[];
@@ -126,8 +134,16 @@ interface AppState {
   ) => Promise<void>;
   selectHomeConversation: (conversationId: string) => void;
   startNewHomeConversation: () => void;
+  togglePinHomeConversation: (conversationId: string) => Promise<void>;
+  renameHomeConversation: (conversationId: string, title: string) => Promise<void>;
   deleteHomeConversation: (conversationId: string) => Promise<void>;
   clearHomeMessages: () => Promise<void>;
+  // Cross-device Sync & Studio
+  receiveSyncEnvelope: (envelope: SyncEnvelope) => Promise<string>;
+  resolveSyncConflict: (conflictId: string, strategy: ConflictResolutionStrategy) => Promise<void>;
+  queueSyncEnvelope: (envelope: SyncEnvelope) => void;
+  setSyncOfflineQueue: (queue: SyncEnvelope[]) => void;
+  saveStudioArtifact: (artifact: StudyArtifact) => Promise<void>;
 
   // Course & Library actions
   selectCourse: (courseId: string) => void;
@@ -278,6 +294,27 @@ const DEFAULT_ACCENTS: Record<CourseCategory, string> = {
 
 const DISMISSED_REVIEWS_KEY = 'gf_dismissed_review_ids';
 const DISMISSED_CONNECTIONS_KEY = 'gf_dismissed_connection_keys';
+const SYNC_QUEUE_KEY = 'gf_sync_offline_queue';
+
+function loadSyncQueue(): SyncEnvelope[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(SYNC_QUEUE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? (parsed as SyncEnvelope[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSyncQueue(queue: SyncEnvelope[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(queue));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function loadStringList(key: string): string[] {
   if (typeof window === 'undefined') return [];
@@ -336,6 +373,7 @@ function buildClient(settings: AppSettings): LLMClient {
     apiKey: settings.apiKey,
     model: settings.model,
     visionModel: settings.visionModel,
+    privacyRedact: settings.privacyRedact ?? true,
     temperature: settings.temperature,
     fetchImpl: getPlatformFetch(),
   });
@@ -382,6 +420,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   homeConversations: [],
   activeHomeConversationId: null,
   homeMessages: [],
+  syncOfflineQueue: loadSyncQueue(),
+  syncConflicts: [],
   sessions: [],
   settings: DEFAULT_SETTINGS,
 
@@ -646,6 +686,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
+  togglePinHomeConversation: async (conversationId) => {
+    const conv = get().homeConversations.find((c) => c.id === conversationId);
+    if (!conv) return;
+    const updated: HomeConversation = { ...conv, pinned: !conv.pinned };
+    await db.homeConversations.put(updated);
+    set((state) => ({
+      homeConversations: state.homeConversations.map((c) => (c.id === conversationId ? updated : c)),
+    }));
+    void broadcastCrossWindowSync();
+  },
+
+  renameHomeConversation: async (conversationId, title) => {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) return;
+    const conv = get().homeConversations.find((c) => c.id === conversationId);
+    if (!conv) return;
+    const updated: HomeConversation = { ...conv, title: cleanTitle, updatedAt: Date.now() };
+    await db.homeConversations.put(updated);
+    set((state) => ({
+      homeConversations: state.homeConversations.map((c) => (c.id === conversationId ? updated : c)),
+    }));
+    void broadcastCrossWindowSync();
+  },
+
   deleteHomeConversation: async (conversationId) => {
     await db.homeConversations.delete(conversationId);
     const remaining = get().homeConversations.filter((c) => c.id !== conversationId);
@@ -662,6 +726,136 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearHomeMessages: async () => {
     // Starts a fresh conversation while keeping prior conversations saved in history
     get().startNewHomeConversation();
+  },
+
+  queueSyncEnvelope: (envelope) => {
+    set((state) => {
+      const next = enqueueSyncEnvelope(state.syncOfflineQueue, envelope);
+      saveSyncQueue(next);
+      return { syncOfflineQueue: next };
+    });
+  },
+
+  setSyncOfflineQueue: (queue) => {
+    saveSyncQueue(queue);
+    set({ syncOfflineQueue: queue });
+  },
+
+  receiveSyncEnvelope: async (envelope) => {
+    const isEn = get().settings.language === 'en';
+    if (envelope.kind === 'capture_push' && envelope.capture) {
+      const incoming = envelope.capture;
+      const fallbackCourseId = get().activeCourseId ?? get().courses[0]?.id ?? incoming.courseId;
+      const resolvedCourseId = get().courses.some((c) => c.id === incoming.courseId)
+        ? incoming.courseId
+        : fallbackCourseId;
+      const normalized: StudyCapture = { ...incoming, courseId: resolvedCourseId };
+      const existing = get().captures.find((c) => c.id === normalized.id);
+      const conflict = detectCaptureConflict(existing, normalized);
+      if (conflict) {
+        set((state) => ({
+          syncConflicts: [
+            conflict,
+            ...state.syncConflicts.filter((x) => x.entityId !== conflict.entityId),
+          ],
+        }));
+        return isEn
+          ? `Conflict detected on "${normalized.title}" — open Sync to merge`
+          : `「${normalized.title}」存在双端冲突，请点击合并`;
+      }
+      await db.captures.put(normalized);
+      set((state) => ({
+        captures: [normalized, ...state.captures.filter((c) => c.id !== normalized.id)],
+        activeCaptureId: normalized.id,
+      }));
+      void broadcastCrossWindowSync();
+      return isEn
+        ? `Received board note: ${normalized.title}`
+        : `已收到板书：${normalized.title}`;
+    }
+
+    if (envelope.kind === 'session_snapshot' && envelope.sessionSnapshot) {
+      const snap = envelope.sessionSnapshot;
+      const targetCourseId = get().courses.some((c) => c.id === snap.courseId)
+        ? snap.courseId
+        : get().activeCourseId ?? get().courses[0]?.id;
+      const session: StudySession = {
+        id: snap.id,
+        courseId: targetCourseId,
+        title: snap.title,
+        presetId: snap.presetId,
+        brain: snap.brain,
+        questions: snap.questions,
+        examHistory: [],
+        lastEmotion: 'curious',
+        createdAt: snap.updatedAt,
+        updatedAt: Date.now(),
+      };
+      await db.sessions.put(session);
+      set((state) => ({
+        sessions: [session, ...state.sessions.filter((s) => s.id !== session.id)],
+        activeSessionId: session.id,
+        activeView: 'apprentice',
+      }));
+      void broadcastCrossWindowSync();
+      return isEn
+        ? `Received AI Student brain: ${session.title}`
+        : `已接收小悟大脑：${session.title}`;
+    }
+
+    if (envelope.kind === 'handoff_state' && envelope.handoff) {
+      const h = envelope.handoff;
+      if (h.activeView === 'reader' && h.documentId) {
+        const doc =
+          get().documents.find((d) => d.id === h.documentId) ??
+          (h.documentName
+            ? get().documents.find((d) => d.fileName === h.documentName)
+            : undefined);
+        if (doc) {
+          get().openDocumentInReader(doc.id, h.location ?? null);
+          return isEn ? `Resumed reading: ${doc.fileName}` : `已接力精读：${doc.fileName}`;
+        }
+      }
+      if (h.activeView === 'apprentice' && h.sessionId) {
+        const sess =
+          get().sessions.find((s) => s.id === h.sessionId) ??
+          (h.sessionTitle ? get().sessions.find((s) => s.title === h.sessionTitle) : undefined);
+        if (sess) {
+          get().selectSession(sess.id);
+          return isEn ? `Resumed topic: ${sess.title}` : `已接力小悟：${sess.title}`;
+        }
+      }
+      if (h.courseId && get().courses.some((c) => c.id === h.courseId)) {
+        get().selectCourse(h.courseId);
+        return isEn ? 'Resumed course workspace' : '已接力课程空间';
+      }
+      return isEn ? 'Synced handoff state' : '已同步跨端进度';
+    }
+
+    return isEn ? 'Synced payload' : '已同步数据';
+  },
+
+  resolveSyncConflict: async (conflictId, strategy) => {
+    const conflict = get().syncConflicts.find((c) => c.id === conflictId);
+    if (!conflict) return;
+    const local = get().captures.find((c) => c.id === conflict.entityId);
+    const resolved = local
+      ? resolveCaptureConflict(local, conflict.remoteCapture, strategy)
+      : conflict.remoteCapture;
+    await db.captures.put(resolved);
+    set((state) => ({
+      captures: [resolved, ...state.captures.filter((c) => c.id !== resolved.id)],
+      syncConflicts: state.syncConflicts.filter((c) => c.id !== conflictId),
+    }));
+    void broadcastCrossWindowSync();
+  },
+
+  saveStudioArtifact: async (artifact) => {
+    await db.artifacts.put(artifact);
+    set((state) => ({
+      artifacts: [artifact, ...state.artifacts.filter((a) => a.id !== artifact.id)],
+    }));
+    void broadcastCrossWindowSync();
   },
 
   sendHomeMessage: async (rawText, files = [], images = []) => {

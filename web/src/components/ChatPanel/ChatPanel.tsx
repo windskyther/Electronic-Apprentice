@@ -34,6 +34,7 @@ import {
   stopSpeaking,
   type VoiceDictationController,
 } from '../../platform/speech.js';
+import { useMobileComposerLift } from '../../hooks/useMobileComposerLift.js';
 import type { QuickPromptChip } from '../../presets/index.js';
 import {
   ApprenticeMark,
@@ -107,8 +108,28 @@ export function ChatPanel({
   const voiceCtrlRef = useRef<VoiceDictationController | null>(null);
   const draftRef = useRef(draftText);
   const lastSpokenIdRef = useRef<string | null>(null);
+  const emptyStageRef = useRef<HTMLDivElement | null>(null);
+  const emptyComposerWrapRef = useRef<HTMLDivElement | null>(null);
+  const activeStageRef = useRef<HTMLDivElement | null>(null);
+  const activeComposerWrapRef = useRef<HTMLDivElement | null>(null);
   draftRef.current = draftText;
   const { lang, t } = useI18n();
+
+  const isEmptyState = messages.length === 0 && !isTeaching;
+
+  useMobileComposerLift({
+    stageRef: emptyStageRef,
+    targetRef: emptyComposerWrapRef,
+    paddingRef: emptyStageRef,
+    enabled: isEmptyState,
+  });
+
+  useMobileComposerLift({
+    stageRef: activeStageRef,
+    targetRef: activeComposerWrapRef,
+    paddingRef: activeComposerWrapRef,
+    enabled: !isEmptyState,
+  });
 
   useEffect(() => {
     if (isSpeechSynthesisSupported()) {
@@ -253,7 +274,7 @@ export function ChatPanel({
   const renderFloatingComposer = (centered: boolean) => (
     <form
       onSubmit={handleSubmit}
-      className={`w-full rounded-[24px] bg-white px-4 pt-3.5 pb-3 copilot-composer-shadow ${
+      className={`w-full rounded-[22px] bg-white px-3.5 pt-2.5 pb-2 copilot-composer-shadow ${
         centered ? 'max-w-[640px]' : 'max-w-[720px]'
       }`}
     >
@@ -287,10 +308,10 @@ export function ChatPanel({
         }
         rows={centered ? 2 : 1}
         disabled={isTeaching}
-        className="w-full resize-none bg-transparent px-1 text-[15px] leading-relaxed text-[#1c1917] placeholder:text-[#9b938b] focus:outline-none disabled:opacity-60"
+        className="w-full max-h-[44px] resize-none bg-transparent px-1 text-[14.5px] leading-[1.35] text-[#1c1917] placeholder:text-[#9b938b] focus:outline-none disabled:opacity-60"
       />
 
-      <div className="mt-2.5 flex items-center justify-between gap-2">
+      <div className="mt-1.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -413,9 +434,10 @@ export function ChatPanel({
   );
 
   // Empty state: Copilot centered calm landing canvas with staggered reveal
-  if (messages.length === 0 && !isTeaching) {
+  if (isEmptyState) {
     return (
       <div
+        ref={emptyStageRef}
         onDragOver={(e) => {
           if (onAttachDocuments && e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
@@ -431,7 +453,7 @@ export function ChatPanel({
           setIsDraggingDoc(false);
           void handleAttachFiles(e.dataTransfer.files);
         }}
-        className="relative flex min-h-0 flex-1 flex-col items-center justify-between overflow-y-auto px-5 py-8"
+        className="relative flex min-h-0 flex-1 flex-col items-center justify-between overflow-y-auto px-5 pt-6 pb-[68px] md:py-8"
       >
         {isDraggingDoc && (
           <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#1c1917] bg-[#faf6f2]/90 backdrop-blur-xs">
@@ -441,7 +463,10 @@ export function ChatPanel({
             </span>
           </div>
         )}
-        <div className="my-auto flex w-full max-w-[680px] flex-col items-center">
+        <div
+          ref={emptyComposerWrapRef}
+          className="my-auto flex w-full max-w-[680px] flex-col items-center will-change-transform"
+        >
           <div className="animate-ea-fade-up flex flex-col items-center">
             <div className="mb-3 animate-ea-float">
               <ApprenticeMark emotion={emotion} stage={knowledgeStage} size={52} />
@@ -495,6 +520,7 @@ export function ChatPanel({
   // Active conversation: Copilot editorial reading stream + pinned floating composer
   return (
     <div
+      ref={activeStageRef}
       onDragOver={(e) => {
         if (onAttachDocuments && e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -664,7 +690,10 @@ export function ChatPanel({
       </div>
 
       {/* Bottom pinned floating composer */}
-      <div className="shrink-0 bg-gradient-to-t from-[#faf6f2] via-[#faf6f2] to-transparent px-5 pt-2 pb-4">
+      <div
+        ref={activeComposerWrapRef}
+        className="shrink-0 bg-gradient-to-t from-[#faf6f2] via-[#faf6f2] to-transparent px-5 pt-2 pb-[68px] md:pb-4 will-change-transform"
+      >
         <div className="mx-auto flex max-w-[720px] flex-col items-center gap-2.5">
           {starterPrompts.length > 0 && (
             <div className="flex w-full flex-wrap items-center gap-1.5">

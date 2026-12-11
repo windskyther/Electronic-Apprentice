@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { redactChatMessages } from '../privacy/redact.js';
 import type { ChatMessage } from '../prompts/index.js';
 
 export interface LLMConfig {
@@ -6,6 +7,7 @@ export interface LLMConfig {
   apiKey: string;
   model: string;
   visionModel?: string;
+  privacyRedact?: boolean;
   temperature?: number;
   /** Optional custom fetch (e.g. tauri-plugin-http in Phase 3 or mock fetch in tests) */
   fetchImpl?: typeof fetch;
@@ -466,9 +468,13 @@ export class OpenAICompatibleClient implements LLMClient {
         ? this.config.visionModel.trim()
         : this.config.model;
 
+    const effectiveMessages = this.config.privacyRedact
+      ? redactChatMessages(messages).messages
+      : messages;
+
     const body: Record<string, unknown> = {
       model: effectiveModel,
-      messages,
+      messages: effectiveMessages,
       temperature,
       stream: false,
     };
@@ -521,9 +527,13 @@ export class OpenAICompatibleClient implements LLMClient {
         ? this.config.visionModel.trim()
         : this.config.model;
 
+    const effectiveMessages = this.config.privacyRedact
+      ? redactChatMessages(messages).messages
+      : messages;
+
     const body: Record<string, unknown> = {
       model: effectiveModel,
-      messages,
+      messages: effectiveMessages,
       temperature,
       stream: true,
     };

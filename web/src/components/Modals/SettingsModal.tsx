@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Check, Eye, EyeOff, Globe, Loader2, Lock, Play, Volume2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Eye, EyeOff, Globe, Loader2, Lock, Play, Shield, Volume2, X } from 'lucide-react';
 import { getTranslations } from '../../i18n/index.js';
 import { detectLocalOllama } from '../../platform/desktop.js';
 import {
@@ -38,14 +38,24 @@ export function SettingsModal({
   const [visionModel, setVisionModel] = useState(settings.visionModel ?? '');
   const [ttsVoiceURI, setTtsVoiceURI] = useState(settings.ttsVoiceURI ?? '');
   const [ttsRate, setTtsRate] = useState(settings.ttsRate ?? 1.05);
+  const [privacyRedact, setPrivacyRedact] = useState(settings.privacyRedact ?? true);
   const [voices, setVoices] = useState<SpeechVoiceOption[]>([]);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [detectingOllama, setDetectingOllama] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [rendered, setRendered] = useState(open);
+  const [isClosing, setIsClosing] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (open) {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setIsClosing(false);
+      setRendered(true);
       setLanguage(settings.language ?? 'zh');
       setMode(settings.mode);
       setBaseUrl(settings.baseUrl);
@@ -54,11 +64,30 @@ export function SettingsModal({
       setVisionModel(settings.visionModel ?? '');
       setTtsVoiceURI(settings.ttsVoiceURI ?? '');
       setTtsRate(settings.ttsRate ?? 1.05);
+      setPrivacyRedact(settings.privacyRedact ?? true);
       setTestResult(null);
+    } else if (rendered) {
+      stopSpeaking();
+      setIsClosing(true);
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        setRendered(false);
+        setIsClosing(false);
+      }, 210);
     } else {
       stopSpeaking();
     }
-  }, [open, settings]);
+  }, [open, settings, rendered]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   useEffect(() => {
     if (!open || !isSpeechSynthesisSupported()) return;
@@ -68,10 +97,13 @@ export function SettingsModal({
   }, [open, language]);
 
   useEffect(() => {
-    return () => stopSpeaking();
+    return () => {
+      stopSpeaking();
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    };
   }, []);
 
-  if (!open) return null;
+  if (!rendered) return null;
 
   const t = getTranslations(language);
 
@@ -112,6 +144,7 @@ export function SettingsModal({
       visionModel: visionModel.trim(),
       ttsVoiceURI,
       ttsRate,
+      privacyRedact,
     });
     stopSpeaking();
     onClose();
@@ -120,13 +153,17 @@ export function SettingsModal({
   return (
     <div
       onClick={onClose}
-      className="animate-ea-fade-in fixed inset-0 z-50 flex items-center justify-center bg-[#1c1917]/35 p-4 backdrop-blur-xs"
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-[#1c1917]/35 p-4 backdrop-blur-xs ${
+        isClosing ? 'animate-gf-backdrop-out pointer-events-none' : 'animate-ea-fade-in'
+      }`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-ea-modal w-full max-w-xl overflow-hidden rounded-3xl border border-[#e7e0d9] bg-[#faf6f2] shadow-2xl"
+        className={`flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-[#e7e0d9] bg-[#faf6f2] shadow-2xl ${
+          isClosing ? 'animate-ea-modal-out' : 'animate-ea-modal'
+        }`}
       >
-        <div className="flex items-center justify-between border-b border-[#e7e0d9] bg-white px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#e7e0d9] bg-white px-6 py-4">
           <h3 className="text-base font-semibold text-[#1c1917]">{t.settingsTitle}</h3>
           <button
             type="button"
@@ -137,7 +174,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="p-6 space-y-4">
+        <form onSubmit={handleSave} className="min-h-0 flex-1 overflow-y-auto p-6 space-y-4">
           {/* Language Switcher */}
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#e7e0d9] bg-white px-4 py-2.5">
             <span className="inline-flex items-center gap-2 text-xs font-medium text-[#1c1917]">
@@ -226,6 +263,29 @@ export function SettingsModal({
               </div>
             </div>
           )}
+
+          {/* On-Device PII Redaction Toggle */}
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#e7e0d9] bg-white px-4 py-2.5">
+            <span className="inline-flex items-center gap-2 text-xs font-medium text-[#1c1917]">
+              <Shield className="h-3.5 w-3.5 text-[#6e6760]" />
+              {t.settingsPrivacyLabel}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={privacyRedact}
+              onClick={() => setPrivacyRedact((v) => !v)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+                privacyRedact ? 'bg-[#1c1917]' : 'bg-[#dcd5ce]'
+              }`}
+            >
+              <span
+                className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                  privacyRedact ? 'translate-x-[22px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </button>
+          </div>
 
           <div className="grid grid-cols-2 gap-3">
             <button

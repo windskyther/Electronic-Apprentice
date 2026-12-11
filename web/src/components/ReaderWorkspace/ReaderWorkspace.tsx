@@ -177,6 +177,56 @@ export function ReaderWorkspace({
   const [savedToast, setSavedToast] = useState<string | null>(null);
   const [sketchOpen, setSketchOpen] = useState(false);
 
+  // Mobile (< lg) swipe-up bottom sheet for Assist / Connections / Notes
+  const [isCompactLayout, setIsCompactLayout] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [sheetDragY, setSheetDragY] = useState(0);
+  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
+  const sheetDragStartYRef = useRef<number | null>(null);
+  const sheetWasOpenOnStartRef = useRef(false);
+
+  useEffect(() => {
+    const update = () => setIsCompactLayout(window.innerWidth < 1024);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+
+  const handleSheetPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    sheetDragStartYRef.current = e.clientY;
+    sheetWasOpenOnStartRef.current = mobileSheetOpen;
+    setIsDraggingSheet(true);
+    setSheetDragY(0);
+  };
+
+  const handleSheetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (sheetDragStartYRef.current === null) return;
+    const dy = e.clientY - sheetDragStartYRef.current;
+    if (sheetWasOpenOnStartRef.current) {
+      // Dragging down to close
+      setSheetDragY(Math.max(0, dy));
+    } else {
+      // Dragging up from bottom edge to open
+      setSheetDragY(Math.min(0, dy));
+    }
+  };
+
+  const handleSheetPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (sheetDragStartYRef.current === null) return;
+    const dy = e.clientY - sheetDragStartYRef.current;
+    sheetDragStartYRef.current = null;
+    setIsDraggingSheet(false);
+    setSheetDragY(0);
+
+    if (sheetWasOpenOnStartRef.current) {
+      if (dy > 44) setMobileSheetOpen(false);
+    } else {
+      if (dy < -28) setMobileSheetOpen(true);
+    }
+  };
+
   // Manual annotation create & edit states (in Notes tab)
   const [addingNote, setAddingNote] = useState(false);
   const [newAnnQuote, setNewAnnQuote] = useState('');
@@ -581,11 +631,11 @@ export function ReaderWorkspace({
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         <div
           onMouseUp={captureBrowserSelection}
           onTouchEnd={captureBrowserSelection}
-          className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8"
+          className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-28 sm:px-8 lg:pb-5"
         >
           <div className="mx-auto max-w-[760px] space-y-4">
             {activeDoc.fileType === 'pdf' ? (
@@ -612,7 +662,10 @@ export function ReaderWorkspace({
                     <span className="text-xs font-semibold text-[#1c1917]">{currentLocation}</span>
                     <button
                       type="button"
-                      onClick={() => setSelectedText(activePageText.slice(0, 900))}
+                      onClick={() => {
+                        setSelectedText(activePageText.slice(0, 900));
+                        if (isCompactLayout) setMobileSheetOpen(true);
+                      }}
                       className="rounded-lg bg-[#f3eeea] px-2.5 py-1 text-[11px] font-medium text-[#1c1917] hover:bg-[#1c1917] hover:text-white cursor-pointer"
                     >
                       {t.readerSelectPage}
@@ -632,52 +685,120 @@ export function ReaderWorkspace({
           </div>
         </div>
 
-        <aside className="flex max-h-[46vh] shrink-0 flex-col border-t border-[#e7e0d9] bg-[#f7f3ee] lg:max-h-none lg:w-[376px] lg:border-t-0 lg:border-l">
-          <div className="flex shrink-0 items-center gap-1 border-b border-[#e7e0d9] bg-white px-3 py-2">
-            {(
-              [
-                { id: 'assist', label: t.readerTabAssist, icon: Sparkles },
-                {
-                  id: 'connections',
-                  label: t.readerTabLinks,
-                  count: docManualConnections.length + visibleAutoMatches.length,
-                  icon: Compass,
-                },
-                {
-                  id: 'notes',
-                  label: t.readerTabNotes,
-                  count: docAnnotations.length,
-                  icon: Bookmark,
-                },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = sideTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setSideTab(tab.id)}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#1c1917] text-white'
-                      : 'text-[#57534e] hover:bg-[#f3eeea] hover:text-[#1c1917]'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{tab.label}</span>
-                  {'count' in tab && tab.count > 0 && (
-                    <span
-                      className={`font-mono text-[10px] ${
-                        active ? 'text-stone-300' : 'text-[#9b938b]'
-                      }`}
-                    >
-                      {tab.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+        {/* Mobile (< lg) Bottom Edge Swipe-Up Grab Strip sitting cleanly above the fixed 3-slot dock */}
+        {isCompactLayout && !mobileSheetOpen && (
+          <div
+            onPointerDown={handleSheetPointerDown}
+            onPointerMove={handleSheetPointerMove}
+            onPointerUp={handleSheetPointerUp}
+            onPointerCancel={handleSheetPointerUp}
+            aria-label="Swipe up for Assist, Links and Notes"
+            className="touch-none absolute inset-x-0 bottom-[62px] z-20 flex h-11 items-end justify-center bg-gradient-to-t from-[#faf6f2]/95 via-[#faf6f2]/45 to-transparent pb-2 md:bottom-0 cursor-grab active:cursor-grabbing"
+          >
+            <span className="h-1.5 w-12 rounded-full bg-[#cfc6bd]" />
+          </div>
+        )}
+
+        {/* Mobile (< lg) Tap-to-Close Scrim when sheet is expanded */}
+        {isCompactLayout && mobileSheetOpen && (
+          <div
+            onClick={() => setMobileSheetOpen(false)}
+            className="animate-ea-fade-in absolute inset-0 z-35 bg-[#1c1917]/25"
+          />
+        )}
+
+        <aside
+          style={
+            isCompactLayout
+              ? {
+                  transform: mobileSheetOpen
+                    ? `translate3d(0, ${Math.max(0, sheetDragY)}px, 0)`
+                    : sheetDragY < 0
+                      ? `translate3d(0, calc(100% + ${sheetDragY}px), 0)`
+                      : 'translate3d(0, 100%, 0)',
+                }
+              : undefined
+          }
+          className={
+            isCompactLayout
+              ? `absolute inset-x-0 bottom-0 z-40 flex h-[76%] flex-col overflow-hidden rounded-t-3xl border-t border-[#e7e0d9] bg-[#f7f3ee] shadow-[0_-12px_36px_-8px_rgba(28,25,23,0.18)] ${
+                  isDraggingSheet
+                    ? 'transition-none'
+                    : 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                } ${!mobileSheetOpen && sheetDragY === 0 ? 'pointer-events-none' : ''}`
+              : 'flex shrink-0 flex-col border-l border-[#e7e0d9] bg-[#f7f3ee] lg:w-[376px]'
+          }
+        >
+          {/* Mobile (< lg) Top Pull-Down Handle Bar inside expanded sheet */}
+          {isCompactLayout && (
+            <div
+              onPointerDown={handleSheetPointerDown}
+              onPointerMove={handleSheetPointerMove}
+              onPointerUp={handleSheetPointerUp}
+              onPointerCancel={handleSheetPointerUp}
+              className="touch-none flex shrink-0 items-center justify-center bg-white pt-2.5 pb-1 cursor-grab active:cursor-grabbing"
+            >
+              <span className="h-1.5 w-11 rounded-full bg-[#d6cec6]" />
+            </div>
+          )}
+
+          <div className="flex shrink-0 items-center justify-between gap-1 border-b border-[#e7e0d9] bg-white px-3 py-2">
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { id: 'assist', label: t.readerTabAssist, icon: Sparkles },
+                  {
+                    id: 'connections',
+                    label: t.readerTabLinks,
+                    count: docManualConnections.length + visibleAutoMatches.length,
+                    icon: Compass,
+                  },
+                  {
+                    id: 'notes',
+                    label: t.readerTabNotes,
+                    count: docAnnotations.length,
+                    icon: Bookmark,
+                  },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = sideTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSideTab(tab.id)}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#1c1917] text-white'
+                        : 'text-[#57534e] hover:bg-[#f3eeea] hover:text-[#1c1917]'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{tab.label}</span>
+                    {'count' in tab && tab.count > 0 && (
+                      <span
+                        className={`font-mono text-[10px] ${
+                          active ? 'text-stone-300' : 'text-[#9b938b]'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            {isCompactLayout && (
+              <button
+                type="button"
+                onClick={() => setMobileSheetOpen(false)}
+                aria-label="Close panel"
+                className="rounded-lg p-1.5 text-[#78716c] active:bg-[#f3eeea] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
           {savedToast && (

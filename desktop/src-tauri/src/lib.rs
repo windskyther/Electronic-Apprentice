@@ -1,3 +1,6 @@
+mod lan_sync;
+
+use lan_sync::LanSyncStatus;
 use tauri::{
     window::Color, AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
@@ -93,6 +96,26 @@ fn broadcast_sync(app: AppHandle, source_window: String) -> Result<(), String> {
         .map_err(|e| format!("跨窗口同步广播失败: {e}"))
 }
 
+#[tauri::command]
+fn start_lan_sync(app: AppHandle) -> Result<LanSyncStatus, String> {
+    lan_sync::start_server(app)
+}
+
+#[tauri::command]
+fn stop_lan_sync() -> Result<(), String> {
+    lan_sync::stop_server()
+}
+
+#[tauri::command]
+fn get_lan_sync_status() -> LanSyncStatus {
+    lan_sync::current_status()
+}
+
+#[tauri::command]
+fn publish_lan_envelope(payload_json: String) -> Result<usize, String> {
+    lan_sync::publish_outgoing(payload_json)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -100,6 +123,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             // Closing the main window cleanly closes the companion mini window as well
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                let _ = lan_sync::stop_server();
                 if let Some(mini) = window.app_handle().get_webview_window("mini") {
                     let _ = mini.close();
                 }
@@ -109,7 +133,11 @@ pub fn run() {
             set_always_on_top,
             toggle_mini_window,
             close_mini_window,
-            broadcast_sync
+            broadcast_sync,
+            start_lan_sync,
+            stop_lan_sync,
+            get_lan_sync_status,
+            publish_lan_envelope
         ])
         .run(tauri::generate_context!())
         .expect("error while running Electronic Apprentice desktop app");
