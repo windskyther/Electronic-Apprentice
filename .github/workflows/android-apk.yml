@@ -6,6 +6,8 @@ on:
     branches:
       - main
     paths:
+      - 'package.json'
+      - 'package-lock.json'
       - 'web/**'
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
@@ -30,8 +32,8 @@ jobs:
 
       - name: Install web dependencies & build dist
         run: |
-          npm --prefix web ci
-          npm --prefix web run build
+          npm ci
+          npm run build:web
 
       - name: Install mobile Capacitor dependencies
         run: npm --prefix mobile install
