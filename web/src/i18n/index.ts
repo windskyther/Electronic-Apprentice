@@ -264,6 +264,18 @@ export interface Translations {
   readerSavedNoteToast: string;
   readerSavedTermToast: string;
   readerBackToSource: string;
+  annotationNewBtn: string;
+  annotationQuotePlaceholder: string;
+  annotationMarkTerm: string;
+  annotationEditTitle: string;
+  annotationDocSelectNone: string;
+  linkNewBtn: string;
+  linkTargetPlaceholder: string;
+  linkNotePlaceholder: string;
+  linkManualBadge: string;
+  linkGroupDocs: string;
+  linkGroupSessions: string;
+  linkGroupCaptures: string;
   examViewSourceBtn: string;
   examViewCaptureBtn: string;
   codeCopy: string;
@@ -588,6 +600,18 @@ const zh: Translations = {
   readerSavedNoteToast: '已存批注',
   readerSavedTermToast: '已存术语',
   readerBackToSource: '原文',
+  annotationNewBtn: '新建',
+  annotationQuotePlaceholder: '摘录或术语…',
+  annotationMarkTerm: '术语',
+  annotationEditTitle: '编辑',
+  annotationDocSelectNone: '不关联资料',
+  linkNewBtn: '新建',
+  linkTargetPlaceholder: '选择关联目标',
+  linkNotePlaceholder: '关联说明（可选）',
+  linkManualBadge: '手动',
+  linkGroupDocs: '资料',
+  linkGroupSessions: '电子学生',
+  linkGroupCaptures: '速记与板书',
   examViewSourceBtn: '查看原文 →',
   examViewCaptureBtn: '查看板书 →',
   codeCopy: '复制',
@@ -911,6 +935,18 @@ const en: Translations = {
   readerSavedNoteToast: 'Saved note',
   readerSavedTermToast: 'Saved term',
   readerBackToSource: 'Source',
+  annotationNewBtn: 'New',
+  annotationQuotePlaceholder: 'Quote or term…',
+  annotationMarkTerm: 'Term',
+  annotationEditTitle: 'Edit',
+  annotationDocSelectNone: 'No file',
+  linkNewBtn: 'New',
+  linkTargetPlaceholder: 'Select target',
+  linkNotePlaceholder: 'Note (optional)',
+  linkManualBadge: 'Linked',
+  linkGroupDocs: 'Files',
+  linkGroupSessions: 'AI Student',
+  linkGroupCaptures: 'Notes & Boards',
   examViewSourceBtn: 'View Source →',
   examViewCaptureBtn: 'View Board →',
   codeCopy: 'Copy',

@@ -14,6 +14,7 @@ import type {
   StudyAnnotation,
   StudyArtifact,
   StudyCapture,
+  StudyConnection,
   TracedOrigin,
 } from '@core/index.js';
 
@@ -100,6 +101,7 @@ class ApprenticeDatabase extends Dexie {
   artifacts!: EntityTable<StudyArtifact, 'id'>;
   homeMessages!: EntityTable<HomeChatMessage, 'id'>;
   homeConversations!: EntityTable<HomeConversation, 'id'>;
+  connections!: EntityTable<StudyConnection, 'id'>;
 
   constructor() {
     super('ElectronicApprenticeDB');
@@ -147,6 +149,20 @@ class ApprenticeDatabase extends Dexie {
       artifacts: 'id, courseId, kind, updatedAt',
       homeMessages: 'id, timestamp',
       homeConversations: 'id, updatedAt',
+    });
+    this.version(6).stores({
+      sessions: 'id, updatedAt, presetId, courseId',
+      settings: 'id',
+      documents: 'id, sessionId, courseId, createdAt',
+      documentBlobs: 'documentId',
+      courses: 'id, updatedAt, category',
+      annotations: 'id, courseId, documentId, isTerm, createdAt',
+      captures: 'id, courseId, kind, createdAt',
+      reviewCards: 'id, courseId, nextReviewAt, sourceType',
+      artifacts: 'id, courseId, kind, updatedAt',
+      homeMessages: 'id, timestamp',
+      homeConversations: 'id, updatedAt',
+      connections: 'id, sourceDocumentId, createdAt',
     });
   }
 }

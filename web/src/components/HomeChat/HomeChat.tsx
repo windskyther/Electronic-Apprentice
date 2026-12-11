@@ -654,7 +654,14 @@ export function HomeChat({
       )}
 
       <div className="flex shrink-0 items-center justify-between px-5 pt-3 pb-1">
-        <GeFeraWordmark size="sm" />
+        <button
+          type="button"
+          onClick={() => void onClearMessages()}
+          title={t.homeNewChat}
+          className="cursor-pointer transition-opacity hover:opacity-80"
+        >
+          <GeFeraWordmark size="sm" />
+        </button>
         <button
           type="button"
           onClick={() => void onClearMessages()}

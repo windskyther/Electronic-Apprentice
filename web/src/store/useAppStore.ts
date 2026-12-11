@@ -35,6 +35,7 @@ import {
   type StudyAssistResult,
   type StudyArtifact,
   type StudyCapture,
+  type StudyConnection,
 } from '@core/index.js';
 import { PRESET_SCENARIOS } from '../presets/index.js';
 import { buildStarterCourseBundles } from '../presets/courses.js';
@@ -61,6 +62,8 @@ interface AppState {
   documents: ReferenceDocument[];
   annotations: StudyAnnotation[];
   captures: StudyCapture[];
+  connections: StudyConnection[];
+  dismissedConnectionKeys: string[];
   reviewCards: ReviewCard[];
   dismissedReviewIds: string[];
   artifacts: StudyArtifact[];
@@ -158,7 +161,18 @@ interface AppState {
   addAnnotation: (
     params: Omit<StudyAnnotation, 'id' | 'createdAt' | 'updatedAt'> & { addToReview?: boolean }
   ) => Promise<StudyAnnotation>;
+  updateAnnotation: (
+    annotationId: string,
+    patch: Partial<
+      Pick<StudyAnnotation, 'quote' | 'note' | 'translation' | 'explanation' | 'isTerm' | 'kind' | 'location'>
+    >
+  ) => Promise<void>;
   deleteAnnotation: (annotationId: string) => Promise<void>;
+  addConnection: (
+    params: Omit<StudyConnection, 'id' | 'createdAt'>
+  ) => Promise<StudyConnection>;
+  deleteConnection: (connectionId: string) => Promise<void>;
+  dismissAutoConnection: (connectionKey: string) => void;
   addQuickNoteCapture: (params: {
     courseId: string;
     title: string;
@@ -263,11 +277,12 @@ const DEFAULT_ACCENTS: Record<CourseCategory, string> = {
 };
 
 const DISMISSED_REVIEWS_KEY = 'gf_dismissed_review_ids';
+const DISMISSED_CONNECTIONS_KEY = 'gf_dismissed_connection_keys';
 
-function loadDismissedReviewIds(): string[] {
+function loadStringList(key: string): string[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(DISMISSED_REVIEWS_KEY);
+    const raw = window.localStorage.getItem(key);
     const parsed = raw ? (JSON.parse(raw) as unknown) : [];
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
   } catch {
@@ -275,13 +290,21 @@ function loadDismissedReviewIds(): string[] {
   }
 }
 
-function saveDismissedReviewIds(ids: string[]): void {
+function saveStringList(key: string, ids: string[]): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(DISMISSED_REVIEWS_KEY, JSON.stringify(ids));
+    window.localStorage.setItem(key, JSON.stringify(ids));
   } catch {
     // ignore storage errors
   }
+}
+
+function loadDismissedReviewIds(): string[] {
+  return loadStringList(DISMISSED_REVIEWS_KEY);
+}
+
+function saveDismissedReviewIds(ids: string[]): void {
+  saveStringList(DISMISSED_REVIEWS_KEY, ids);
 }
 
 function deriveConversationTitle(
@@ -351,6 +374,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   documents: [],
   annotations: [],
   captures: [],
+  connections: [],
+  dismissedConnectionKeys: loadStringList(DISMISSED_CONNECTIONS_KEY),
   reviewCards: [],
   dismissedReviewIds: loadDismissedReviewIds(),
   artifacts: [],
@@ -397,6 +422,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       savedDocs,
       savedAnnotations,
       savedCaptures,
+      savedConnections,
       savedReviewCards,
       savedArtifacts,
       savedHomeConversations,
@@ -407,6 +433,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       db.documents.orderBy('createdAt').reverse().toArray(),
       db.annotations.orderBy('createdAt').reverse().toArray(),
       db.captures.orderBy('createdAt').reverse().toArray(),
+      db.connections.orderBy('createdAt').reverse().toArray(),
       db.reviewCards.orderBy('nextReviewAt').toArray(),
       db.artifacts.orderBy('updatedAt').reverse().toArray(),
       db.homeConversations.orderBy('updatedAt').reverse().toArray(),
@@ -514,6 +541,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       documents,
       annotations: savedAnnotations,
       captures: savedCaptures,
+      connections: savedConnections,
       reviewCards: savedReviewCards,
       artifacts: savedArtifacts,
       homeConversations: savedHomeConversations,
@@ -541,6 +569,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       savedDocs,
       annotations,
       captures,
+      connections,
       reviewCards,
       artifacts,
       homeConversations,
@@ -550,6 +579,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       db.documents.orderBy('createdAt').reverse().toArray(),
       db.annotations.orderBy('createdAt').reverse().toArray(),
       db.captures.orderBy('createdAt').reverse().toArray(),
+      db.connections.orderBy('createdAt').reverse().toArray(),
       db.reviewCards.orderBy('nextReviewAt').toArray(),
       db.artifacts.orderBy('updatedAt').reverse().toArray(),
       db.homeConversations.orderBy('updatedAt').reverse().toArray(),
@@ -570,6 +600,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       documents: savedDocs,
       annotations,
       captures,
+      connections,
       reviewCards,
       artifacts,
       homeConversations,
@@ -1243,12 +1274,59 @@ export const useAppStore = create<AppState>((set, get) => ({
     return annotation;
   },
 
+  updateAnnotation: async (annotationId, patch) => {
+    const existing = get().annotations.find((a) => a.id === annotationId);
+    if (!existing) return;
+    const updated: StudyAnnotation = {
+      ...existing,
+      ...patch,
+      updatedAt: Date.now(),
+    };
+    await db.annotations.put(updated);
+    set((state) => ({
+      annotations: state.annotations.map((a) => (a.id === annotationId ? updated : a)),
+    }));
+    void broadcastCrossWindowSync();
+  },
+
   deleteAnnotation: async (annotationId) => {
     await db.annotations.delete(annotationId);
     set((state) => ({
       annotations: state.annotations.filter((a) => a.id !== annotationId),
     }));
     void broadcastCrossWindowSync();
+  },
+
+  addConnection: async (params) => {
+    const now = Date.now();
+    const conn: StudyConnection = {
+      ...params,
+      id: `conn_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: now,
+    };
+    await db.connections.put(conn);
+    set((state) => ({
+      connections: [conn, ...state.connections],
+    }));
+    void broadcastCrossWindowSync();
+    return conn;
+  },
+
+  deleteConnection: async (connectionId) => {
+    await db.connections.delete(connectionId);
+    set((state) => ({
+      connections: state.connections.filter((c) => c.id !== connectionId),
+    }));
+    void broadcastCrossWindowSync();
+  },
+
+  dismissAutoConnection: (connectionKey) => {
+    set((state) => {
+      if (state.dismissedConnectionKeys.includes(connectionKey)) return state;
+      const next = [...state.dismissedConnectionKeys, connectionKey];
+      saveStringList(DISMISSED_CONNECTIONS_KEY, next);
+      return { dismissedConnectionKeys: next };
+    });
   },
 
   addQuickNoteCapture: async ({

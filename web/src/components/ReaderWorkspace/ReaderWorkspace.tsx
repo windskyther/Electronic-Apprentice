@@ -10,19 +10,24 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  Edit3,
   Languages,
   Lightbulb,
+  Link2,
   Loader2,
   PenTool,
   Plus,
   Sigma,
   Sparkles,
+  Trash2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import {
   findCrossCourseConnections,
   type AssistMode,
+  type ConnectionTargetType,
   type Course,
   type HelpLevel,
   type KnowledgeMatch,
@@ -31,6 +36,7 @@ import {
   type StudyAnnotation,
   type StudyAssistResult,
   type StudyCapture,
+  type StudyConnection,
 } from '@core/index.js';
 import { useI18n } from '../../i18n/index.js';
 import type { StudySession } from '../../store/db.js';
@@ -42,6 +48,8 @@ interface ReaderWorkspaceProps {
   documents: ReferenceDocument[];
   annotations: StudyAnnotation[];
   captures: StudyCapture[];
+  connections: StudyConnection[];
+  dismissedConnectionKeys: string[];
   sessions: StudySession[];
   activeDocumentId: string | null;
   targetLocation: string | null;
@@ -64,6 +72,17 @@ interface ReaderWorkspaceProps {
   onAddAnnotation: (
     params: Omit<StudyAnnotation, 'id' | 'createdAt' | 'updatedAt'> & { addToReview?: boolean }
   ) => Promise<StudyAnnotation>;
+  onUpdateAnnotation: (
+    annotationId: string,
+    patch: Partial<Pick<StudyAnnotation, 'quote' | 'note' | 'isTerm' | 'kind'>>
+  ) => Promise<void>;
+  onDeleteAnnotation: (annotationId: string) => Promise<void>;
+  onAddConnection: (
+    params: Omit<StudyConnection, 'id' | 'createdAt'>
+  ) => Promise<StudyConnection>;
+  onDeleteConnection: (connectionId: string) => Promise<void>;
+  onDismissAutoConnection: (connectionKey: string) => void;
+  onInspectCapture: (captureId: string) => void;
   onLaunchApprentice: (params: {
     courseId: string;
     documentId: string;
@@ -113,6 +132,8 @@ export function ReaderWorkspace({
   documents,
   annotations,
   captures,
+  connections,
+  dismissedConnectionKeys,
   sessions,
   activeDocumentId,
   targetLocation,
@@ -124,6 +145,12 @@ export function ReaderWorkspace({
   onBackToCourse,
   onAssistSelection,
   onAddAnnotation,
+  onUpdateAnnotation,
+  onDeleteAnnotation,
+  onAddConnection,
+  onDeleteConnection,
+  onDismissAutoConnection,
+  onInspectCapture,
   onLaunchApprentice,
   onCheckSketch,
   onSaveSketchCapture,
@@ -149,6 +176,21 @@ export function ReaderWorkspace({
   const [noteDraft, setNoteDraft] = useState('');
   const [savedToast, setSavedToast] = useState<string | null>(null);
   const [sketchOpen, setSketchOpen] = useState(false);
+
+  // Manual annotation create & edit states (in Notes tab)
+  const [addingNote, setAddingNote] = useState(false);
+  const [newAnnQuote, setNewAnnQuote] = useState('');
+  const [newAnnNote, setNewAnnNote] = useState('');
+  const [newAnnIsTerm, setNewAnnIsTerm] = useState(false);
+  const [editingAnnId, setEditingAnnId] = useState<string | null>(null);
+  const [editAnnQuote, setEditAnnQuote] = useState('');
+  const [editAnnNote, setEditAnnNote] = useState('');
+  const [editAnnIsTerm, setEditAnnIsTerm] = useState(false);
+
+  // Manual link create state (in Connections tab)
+  const [addingLink, setAddingLink] = useState(false);
+  const [linkTargetKey, setLinkTargetKey] = useState('');
+  const [linkNote, setLinkNote] = useState('');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [pdfPage, setPdfPage] = useState(1);
@@ -311,6 +353,29 @@ export function ReaderWorkspace({
   const docAnnotations = useMemo(
     () => (activeDoc ? annotations.filter((a) => a.documentId === activeDoc.id) : []),
     [annotations, activeDoc]
+  );
+
+  const docManualConnections = useMemo(
+    () => (activeDoc ? connections.filter((c) => c.sourceDocumentId === activeDoc.id) : []),
+    [connections, activeDoc]
+  );
+
+  const visibleAutoMatches = useMemo(() => {
+    if (!activeDoc) return [];
+    const dismissed = new Set(dismissedConnectionKeys);
+    return crossCourseMatches.filter(
+      (m) => !dismissed.has(`${activeDoc.id}::${m.sourceType}:${m.sourceId}:${m.location}`)
+    );
+  }, [activeDoc, crossCourseMatches, dismissedConnectionKeys]);
+
+  const courseNameById = useMemo(
+    () => new Map(courses.map((c) => [c.id, c.name])),
+    [courses]
+  );
+
+  const linkableDocs = useMemo(
+    () => (courseDocs.length > 0 ? courseDocs : documents).filter((d) => d.id !== activeDoc?.id),
+    [courseDocs, documents, activeDoc?.id]
   );
 
   const captureBrowserSelection = useCallback(() => {
@@ -575,7 +640,7 @@ export function ReaderWorkspace({
                 {
                   id: 'connections',
                   label: t.readerTabLinks,
-                  count: crossCourseMatches.length,
+                  count: docManualConnections.length + visibleAutoMatches.length,
                   icon: Compass,
                 },
                 {
@@ -850,74 +915,449 @@ export function ReaderWorkspace({
 
             {sideTab === 'connections' && (
               <div className="space-y-2.5">
-                {crossCourseMatches.length === 0 ? (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingLink((v) => !v);
+                      setLinkTargetKey('');
+                      setLinkNote('');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1c1917] hover:border-[#1c1917] transition-colors cursor-pointer"
+                  >
+                    {addingLink ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                    {addingLink ? t.settingsCancel : t.linkNewBtn}
+                  </button>
+                </div>
+
+                {addingLink && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!linkTargetKey || !activeDoc || !activeCourse) return;
+                      const [targetType, targetId] = linkTargetKey.split('::') as [
+                        ConnectionTargetType,
+                        string,
+                      ];
+                      let targetCourseId = activeCourse.id;
+                      let targetTitle = '';
+                      let targetLocation: string | undefined;
+
+                      if (targetType === 'document') {
+                        const doc = linkableDocs.find((d) => d.id === targetId);
+                        if (!doc) return;
+                        targetCourseId = doc.courseId ?? activeCourse.id;
+                        targetTitle = doc.fileName;
+                      } else if (targetType === 'session') {
+                        const sess = sessions.find((s) => s.id === targetId);
+                        if (!sess) return;
+                        targetCourseId = sess.courseId ?? activeCourse.id;
+                        targetTitle = sess.title;
+                      } else if (targetType === 'capture') {
+                        const cap = captures.find((c) => c.id === targetId);
+                        if (!cap) return;
+                        targetCourseId = cap.courseId;
+                        targetTitle = cap.title;
+                        targetLocation = cap.linkedDocLocation;
+                      }
+
+                      await onAddConnection({
+                        sourceCourseId: activeCourse.id,
+                        sourceDocumentId: activeDoc.id,
+                        targetType,
+                        targetCourseId,
+                        targetId,
+                        targetTitle,
+                        targetLocation,
+                        note: linkNote.trim() || undefined,
+                      });
+                      setAddingLink(false);
+                      setLinkTargetKey('');
+                      setLinkNote('');
+                    }}
+                    className="animate-ea-fade-up rounded-2xl border border-[#e7e0d9] bg-white p-3 copilot-card-shadow space-y-2"
+                  >
+                    <select
+                      required
+                      value={linkTargetKey}
+                      onChange={(e) => setLinkTargetKey(e.target.value)}
+                      className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-2.5 py-1.5 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                    >
+                      <option value="">{t.linkTargetPlaceholder}</option>
+                      {linkableDocs.length > 0 && (
+                        <optgroup label={t.linkGroupDocs}>
+                          {linkableDocs.map((d) => (
+                            <option key={d.id} value={`document::${d.id}`}>
+                              {d.fileName}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {sessions.length > 0 && (
+                        <optgroup label={t.linkGroupSessions}>
+                          {sessions.map((s) => (
+                            <option key={s.id} value={`session::${s.id}`}>
+                              {s.title}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {captures.length > 0 && (
+                        <optgroup label={t.linkGroupCaptures}>
+                          {captures.map((c) => (
+                            <option key={c.id} value={`capture::${c.id}`}>
+                              {c.title}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                    <input
+                      type="text"
+                      value={linkNote}
+                      onChange={(e) => setLinkNote(e.target.value)}
+                      placeholder={t.linkNotePlaceholder}
+                      className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-2.5 py-1.5 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setAddingLink(false)}
+                        className="rounded-lg px-2.5 py-1 text-[11px] text-[#6e6760] hover:bg-[#f3eeea] cursor-pointer"
+                      >
+                        {t.settingsCancel}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!linkTargetKey}
+                        className="rounded-lg bg-[#1c1917] px-3 py-1 text-[11px] font-medium text-white hover:bg-[#332e2b] disabled:opacity-45 cursor-pointer"
+                      >
+                        {t.courseSaveBtn}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {docManualConnections.length === 0 && visibleAutoMatches.length === 0 ? (
                   <div className="rounded-2xl border border-[#e7e0d9] bg-white p-6 text-center text-xs text-[#9b938b]">
                     {t.readerEmptyLinks}
                   </div>
                 ) : (
-                  crossCourseMatches.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => handleConnectionClick(m)}
-                      className="w-full rounded-2xl border border-[#e7e0d9] bg-white p-3.5 text-left copilot-card-shadow transition-all hover:border-[#1c1917] cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {m.isCrossCourse && (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
-                              {t.readerCrossCourseBadge}
-                            </span>
+                  <>
+                    {docManualConnections.map((conn) => {
+                      const targetCourseName = courseNameById.get(conn.targetCourseId)?.split('·')[0].trim();
+                      const isCross = conn.targetCourseId !== activeCourse.id;
+                      return (
+                        <div
+                          key={conn.id}
+                          onClick={() => {
+                            if (conn.targetType === 'document') {
+                              onSelectDocument(conn.targetId, conn.targetLocation ?? null);
+                            } else if (conn.targetType === 'session') {
+                              onOpenSession(conn.targetId);
+                            } else if (conn.targetType === 'capture') {
+                              onInspectCapture(conn.targetId);
+                            }
+                          }}
+                          className="group w-full rounded-2xl border border-[#e7e0d9] bg-white p-3.5 text-left copilot-card-shadow transition-colors hover:border-[#1c1917] cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-0.5 rounded bg-[#1c1917] px-1.5 py-0.5 text-[10px] font-medium text-white">
+                                <Link2 className="h-2.5 w-2.5" />
+                                {t.linkManualBadge}
+                              </span>
+                              {isCross && (
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                  {t.readerCrossCourseBadge}
+                                </span>
+                              )}
+                              {targetCourseName && (
+                                <span className="rounded bg-[#f3eeea] px-1.5 py-0.5 text-[10px] font-medium text-[#44403c]">
+                                  {targetCourseName}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void onDeleteConnection(conn.id);
+                                }}
+                                title={t.courseDeleteTitle}
+                                className="rounded p-1 text-[#9b938b] opacity-70 transition-opacity group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#9b938b]" />
+                            </div>
+                          </div>
+                          <div className="mt-1.5 text-xs font-semibold text-[#1c1917]">
+                            {conn.targetTitle}
+                          </div>
+                          {conn.note && (
+                            <p className="mt-1 line-clamp-2 text-[11.5px] leading-relaxed text-[#57534e]">
+                              {conn.note}
+                            </p>
                           )}
-                          <span className="rounded bg-[#f3eeea] px-1.5 py-0.5 text-[10px] font-medium text-[#44403c]">
-                            {m.courseName.split('·')[0].trim()}
-                          </span>
                         </div>
-                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#9b938b]" />
-                      </div>
-                      <div className="mt-1.5 text-xs font-semibold text-[#1c1917]">{m.title}</div>
-                      <p className="mt-1 line-clamp-3 text-[11.5px] leading-relaxed text-[#57534e]">
-                        {m.snippet}
-                      </p>
-                    </button>
-                  ))
+                      );
+                    })}
+
+                    {visibleAutoMatches.map((m) => {
+                      const dismissKey = `${activeDoc.id}::${m.sourceType}:${m.sourceId}:${m.location}`;
+                      return (
+                        <div
+                          key={m.id}
+                          onClick={() => handleConnectionClick(m)}
+                          className="group w-full rounded-2xl border border-[#e7e0d9] bg-white p-3.5 text-left copilot-card-shadow transition-colors hover:border-[#1c1917] cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {m.isCrossCourse && (
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                  {t.readerCrossCourseBadge}
+                                </span>
+                              )}
+                              <span className="rounded bg-[#f3eeea] px-1.5 py-0.5 text-[10px] font-medium text-[#44403c]">
+                                {m.courseName.split('·')[0].trim()}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDismissAutoConnection(dismissKey);
+                                }}
+                                title={t.courseDeleteTitle}
+                                className="rounded p-1 text-[#9b938b] opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#9b938b]" />
+                            </div>
+                          </div>
+                          <div className="mt-1.5 text-xs font-semibold text-[#1c1917]">{m.title}</div>
+                          <p className="mt-1 line-clamp-3 text-[11.5px] leading-relaxed text-[#57534e]">
+                            {m.snippet}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </>
                 )}
               </div>
             )}
 
             {sideTab === 'notes' && (
               <div className="space-y-2.5">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!addingNote) {
+                        setNewAnnQuote(selectedText.trim());
+                        setNewAnnNote('');
+                        setNewAnnIsTerm(false);
+                      }
+                      setAddingNote((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#e7e0d9] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1c1917] hover:border-[#1c1917] transition-colors cursor-pointer"
+                  >
+                    {addingNote ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                    {addingNote ? t.settingsCancel : t.annotationNewBtn}
+                  </button>
+                </div>
+
+                {addingNote && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!newAnnQuote.trim()) return;
+                      await handleSaveAnnotation({
+                        quote: newAnnQuote,
+                        note: newAnnNote,
+                        isTerm: newAnnIsTerm,
+                        addToReview: false,
+                      });
+                      setAddingNote(false);
+                      setNewAnnQuote('');
+                      setNewAnnNote('');
+                      setNewAnnIsTerm(false);
+                    }}
+                    className="animate-ea-fade-up rounded-2xl border border-[#e7e0d9] bg-white p-3 copilot-card-shadow space-y-2"
+                  >
+                    <textarea
+                      rows={2}
+                      required
+                      value={newAnnQuote}
+                      onChange={(e) => setNewAnnQuote(e.target.value)}
+                      placeholder={t.annotationQuotePlaceholder}
+                      className="w-full resize-none rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-2.5 py-1.5 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={newAnnNote}
+                      onChange={(e) => setNewAnnNote(e.target.value)}
+                      placeholder={t.readerNotePlaceholder}
+                      className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-2.5 py-1.5 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setNewAnnIsTerm((v) => !v)}
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                          newAnnIsTerm
+                            ? 'border-indigo-700 bg-indigo-700 text-white'
+                            : 'border-[#e7e0d9] bg-[#faf6f2] text-[#57534e]'
+                        }`}
+                      >
+                        {t.annotationMarkTerm}
+                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setAddingNote(false)}
+                          className="rounded-lg px-2.5 py-1 text-[11px] text-[#6e6760] hover:bg-[#f3eeea] cursor-pointer"
+                        >
+                          {t.settingsCancel}
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={!newAnnQuote.trim()}
+                          className="rounded-lg bg-[#1c1917] px-3 py-1 text-[11px] font-medium text-white hover:bg-[#332e2b] disabled:opacity-45 cursor-pointer"
+                        >
+                          {t.courseSaveBtn}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                )}
+
                 {docAnnotations.length === 0 ? (
                   <div className="rounded-2xl border border-[#e7e0d9] bg-white p-6 text-center text-xs text-[#9b938b]">
                     {t.courseEmptyAnnotations}
                   </div>
                 ) : (
-                  docAnnotations.map((ann) => (
-                    <div
-                      key={ann.id}
-                      className="rounded-2xl border border-[#e7e0d9] bg-white p-3.5 copilot-card-shadow space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between text-[10.5px] text-[#9b938b]">
-                        <span>{ann.location}</span>
-                        {ann.isTerm && (
-                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-800">
-                            {t.courseTermBadge}
-                          </span>
+                  docAnnotations.map((ann) => {
+                    const isEditing = editingAnnId === ann.id;
+                    if (isEditing) {
+                      return (
+                        <form
+                          key={ann.id}
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!editAnnQuote.trim()) return;
+                            await onUpdateAnnotation(ann.id, {
+                              quote: editAnnQuote.trim(),
+                              note: editAnnNote.trim(),
+                              isTerm: editAnnIsTerm,
+                              kind: editAnnIsTerm ? 'term' : 'note',
+                            });
+                            setEditingAnnId(null);
+                          }}
+                          className="rounded-2xl border border-[#1c1917] bg-white p-3.5 copilot-card-shadow space-y-2"
+                        >
+                          <textarea
+                            rows={2}
+                            required
+                            value={editAnnQuote}
+                            onChange={(e) => setEditAnnQuote(e.target.value)}
+                            className="w-full resize-none rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-2.5 py-1.5 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                          />
+                          <input
+                            type="text"
+                            value={editAnnNote}
+                            onChange={(e) => setEditAnnNote(e.target.value)}
+                            placeholder={t.readerNotePlaceholder}
+                            className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-2.5 py-1.5 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                          />
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditAnnIsTerm((v) => !v)}
+                              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                                editAnnIsTerm
+                                  ? 'border-indigo-700 bg-indigo-700 text-white'
+                                  : 'border-[#e7e0d9] bg-[#faf6f2] text-[#57534e]'
+                              }`}
+                            >
+                              {t.annotationMarkTerm}
+                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingAnnId(null)}
+                                className="rounded-lg px-2.5 py-1 text-[11px] text-[#6e6760] hover:bg-[#f3eeea] cursor-pointer"
+                              >
+                                {t.settingsCancel}
+                              </button>
+                              <button
+                                type="submit"
+                                className="rounded-lg bg-[#1c1917] px-3 py-1 text-[11px] font-medium text-white hover:bg-[#332e2b] cursor-pointer"
+                              >
+                                {t.courseSaveBtn}
+                              </button>
+                            </div>
+                          </div>
+                        </form>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={ann.id}
+                        className="group rounded-2xl border border-[#e7e0d9] bg-white p-3.5 copilot-card-shadow space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[10.5px] text-[#9b938b]">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{ann.location}</span>
+                            {ann.isTerm && (
+                              <span className="shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-800">
+                                {t.courseTermBadge}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingAnnId(ann.id);
+                                setEditAnnQuote(ann.quote);
+                                setEditAnnNote(ann.note);
+                                setEditAnnIsTerm(ann.isTerm);
+                              }}
+                              title={t.annotationEditTitle}
+                              className="rounded p-1 text-[#9b938b] opacity-70 transition-opacity group-hover:opacity-100 hover:bg-[#f3eeea] hover:text-[#1c1917] cursor-pointer"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteAnnotation(ann.id)}
+                              title={t.courseDeleteTitle}
+                              className="rounded p-1 text-[#9b938b] opacity-70 transition-opacity group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="border-l-2 border-[#1c1917] pl-2.5 text-xs font-medium text-[#1c1917]">
+                          {ann.quote}
+                        </div>
+                        {ann.translation && (
+                          <div className="text-[11.5px] text-indigo-900">{ann.translation}</div>
+                        )}
+                        {ann.note && (
+                          <div className="rounded-lg bg-amber-50/80 px-2.5 py-1 text-[11px] text-amber-950">
+                            {ann.note}
+                          </div>
                         )}
                       </div>
-                      <div className="border-l-2 border-[#1c1917] pl-2.5 text-xs font-medium text-[#1c1917]">
-                        {ann.quote}
-                      </div>
-                      {ann.translation && (
-                        <div className="text-[11.5px] text-indigo-900">{ann.translation}</div>
-                      )}
-                      {ann.note && (
-                        <div className="rounded-lg bg-amber-50/80 px-2.5 py-1 text-[11px] text-amber-950">
-                          {ann.note}
-                        </div>
-                      )}
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             )}

@@ -116,3 +116,18 @@ export interface KnowledgeMatch {
   isCrossCourse: boolean;
   status?: 'solid' | 'vague' | 'flawed';
 }
+
+export type ConnectionTargetType = 'document' | 'session' | 'capture';
+
+export interface StudyConnection {
+  id: string;
+  sourceCourseId: string;
+  sourceDocumentId: string;
+  targetType: ConnectionTargetType;
+  targetCourseId: string;
+  targetId: string;
+  targetTitle: string;
+  targetLocation?: string;
+  note?: string;
+  createdAt: number;
+}

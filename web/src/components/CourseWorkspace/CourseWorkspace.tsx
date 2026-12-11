@@ -8,6 +8,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  Edit3,
   FileText,
   FolderPlus,
   Loader2,
@@ -63,6 +64,13 @@ interface CourseWorkspaceProps {
   onRemoveDocument: (documentId: string) => Promise<void>;
   onOpenDocument: (documentId: string, location?: string | null) => void;
   onLaunchApprenticeFromDoc: (courseId: string, documentId: string) => Promise<void>;
+  onAddAnnotation: (
+    params: Omit<StudyAnnotation, 'id' | 'createdAt' | 'updatedAt'> & { addToReview?: boolean }
+  ) => Promise<void>;
+  onUpdateAnnotation: (
+    annotationId: string,
+    patch: Partial<Pick<StudyAnnotation, 'quote' | 'note' | 'isTerm' | 'kind'>>
+  ) => Promise<void>;
   onDeleteAnnotation: (annotationId: string) => Promise<void>;
   onAddQuickNote: (params: {
     courseId: string;
@@ -111,6 +119,8 @@ export function CourseWorkspace({
   onRemoveDocument,
   onOpenDocument,
   onLaunchApprenticeFromDoc,
+  onAddAnnotation,
+  onUpdateAnnotation,
   onDeleteAnnotation,
   onAddQuickNote,
   onCaptureBoardImage,
@@ -123,6 +133,15 @@ export function CourseWorkspace({
   const { lang, t } = useI18n();
   const [subTab, setSubTab] = useState<CourseSubTab>('docs');
   const [onlyTerms, setOnlyTerms] = useState(false);
+  const [addingAnn, setAddingAnn] = useState(false);
+  const [newAnnDocId, setNewAnnDocId] = useState('');
+  const [newAnnQuote, setNewAnnQuote] = useState('');
+  const [newAnnNote, setNewAnnNote] = useState('');
+  const [newAnnIsTerm, setNewAnnIsTerm] = useState(false);
+  const [editingAnnId, setEditingAnnId] = useState<string | null>(null);
+  const [editAnnQuote, setEditAnnQuote] = useState('');
+  const [editAnnNote, setEditAnnNote] = useState('');
+  const [editAnnIsTerm, setEditAnnIsTerm] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newCategory, setNewCategory] = useState<CourseCategory>('stem');
@@ -535,7 +554,7 @@ export function CourseWorkspace({
 
               {subTab === 'annotations' && (
                 <div className="space-y-3">
-                  <div className="flex justify-end">
+                  <div className="flex items-center justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setOnlyTerms((v) => !v)}
@@ -547,71 +566,252 @@ export function CourseWorkspace({
                     >
                       {t.courseOnlyTerms}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingAnn((v) => !v);
+                        setNewAnnDocId(courseDocs[0]?.id ?? '');
+                        setNewAnnQuote('');
+                        setNewAnnNote('');
+                        setNewAnnIsTerm(false);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#1c1917] bg-[#1c1917] px-3 py-1 text-xs font-medium text-white hover:bg-[#332e2b] transition-colors cursor-pointer"
+                    >
+                      {addingAnn ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                      {addingAnn ? t.settingsCancel : t.annotationNewBtn}
+                    </button>
                   </div>
+
+                  {addingAnn && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!newAnnQuote.trim()) return;
+                        const linkedDoc = courseDocs.find((d) => d.id === newAnnDocId);
+                        await onAddAnnotation({
+                          courseId: activeCourse.id,
+                          documentId: linkedDoc?.id,
+                          documentName: linkedDoc?.fileName,
+                          location: lang === 'en' ? 'Manual' : '手动批注',
+                          quote: newAnnQuote.trim(),
+                          note: newAnnNote.trim(),
+                          kind: newAnnIsTerm ? 'term' : 'note',
+                          isTerm: newAnnIsTerm,
+                          addToReview: false,
+                        });
+                        setAddingAnn(false);
+                        setNewAnnQuote('');
+                        setNewAnnNote('');
+                        setNewAnnIsTerm(false);
+                      }}
+                      className="animate-ea-fade-up rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow space-y-2.5"
+                    >
+                      {courseDocs.length > 0 && (
+                        <select
+                          value={newAnnDocId}
+                          onChange={(e) => setNewAnnDocId(e.target.value)}
+                          className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-2 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                        >
+                          <option value="">{t.annotationDocSelectNone}</option>
+                          {courseDocs.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.fileName}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <textarea
+                        rows={2}
+                        required
+                        value={newAnnQuote}
+                        onChange={(e) => setNewAnnQuote(e.target.value)}
+                        placeholder={t.annotationQuotePlaceholder}
+                        className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-2 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={newAnnNote}
+                        onChange={(e) => setNewAnnNote(e.target.value)}
+                        placeholder={t.readerNotePlaceholder}
+                        className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-2 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setNewAnnIsTerm((v) => !v)}
+                          className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                            newAnnIsTerm
+                              ? 'border-indigo-700 bg-indigo-700 text-white'
+                              : 'border-[#e7e0d9] bg-[#faf6f2] text-[#57534e]'
+                          }`}
+                        >
+                          {t.annotationMarkTerm}
+                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setAddingAnn(false)}
+                            className="rounded-xl px-3 py-1.5 text-xs text-[#6e6760] hover:bg-[#f3eeea] cursor-pointer"
+                          >
+                            {t.settingsCancel}
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={!newAnnQuote.trim()}
+                            className="inline-flex items-center gap-1 rounded-xl bg-[#1c1917] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#332e2b] disabled:opacity-45 cursor-pointer"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            {t.courseSaveBtn}
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  )}
 
                   {courseAnnotations.length === 0 ? (
                     <div className="rounded-2xl border border-[#e7e0d9] bg-white p-8 text-center text-xs text-[#9b938b]">
                       {t.courseEmptyAnnotations}
                     </div>
                   ) : (
-                    courseAnnotations.map((ann) => (
-                      <div
-                        key={ann.id}
-                        className="rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            {ann.isTerm && (
-                              <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-800">
-                                {t.courseTermBadge}
-                              </span>
-                            )}
-                            <span className="text-[#9b938b]">
-                              {ann.documentName || ''} · {ann.location}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            {ann.documentId && (
+                    courseAnnotations.map((ann) => {
+                      const isEditing = editingAnnId === ann.id;
+                      if (isEditing) {
+                        return (
+                          <form
+                            key={ann.id}
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              if (!editAnnQuote.trim()) return;
+                              await onUpdateAnnotation(ann.id, {
+                                quote: editAnnQuote.trim(),
+                                note: editAnnNote.trim(),
+                                isTerm: editAnnIsTerm,
+                                kind: editAnnIsTerm ? 'term' : 'note',
+                              });
+                              setEditingAnnId(null);
+                            }}
+                            className="rounded-2xl border border-[#1c1917] bg-white p-4 copilot-card-shadow space-y-2.5"
+                          >
+                            <textarea
+                              rows={2}
+                              required
+                              value={editAnnQuote}
+                              onChange={(e) => setEditAnnQuote(e.target.value)}
+                              className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-2 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                            />
+                            <input
+                              type="text"
+                              value={editAnnNote}
+                              onChange={(e) => setEditAnnNote(e.target.value)}
+                              placeholder={t.readerNotePlaceholder}
+                              className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-2 text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                            />
+                            <div className="flex items-center justify-between gap-2">
                               <button
                                 type="button"
-                                onClick={() => onOpenDocument(ann.documentId!, ann.location)}
-                                className="inline-flex items-center gap-0.5 rounded-lg bg-[#f3eeea] px-2 py-1 text-[10.5px] font-medium text-[#1c1917] hover:bg-[#1c1917] hover:text-white cursor-pointer"
+                                onClick={() => setEditAnnIsTerm((v) => !v)}
+                                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                                  editAnnIsTerm
+                                    ? 'border-indigo-700 bg-indigo-700 text-white'
+                                    : 'border-[#e7e0d9] bg-[#faf6f2] text-[#57534e]'
+                                }`}
                               >
-                                {t.courseSourceLink}
-                                <ArrowUpRight className="h-3 w-3" />
+                                {t.annotationMarkTerm}
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => void onDeleteAnnotation(ann.id)}
-                              className="rounded-lg p-1 text-[#9b938b] hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingAnnId(null)}
+                                  className="rounded-xl px-3 py-1.5 text-xs text-[#6e6760] hover:bg-[#f3eeea] cursor-pointer"
+                                >
+                                  {t.settingsCancel}
+                                </button>
+                                <button
+                                  type="submit"
+                                  className="rounded-xl bg-[#1c1917] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#332e2b] cursor-pointer"
+                                >
+                                  {t.courseSaveBtn}
+                                </button>
+                              </div>
+                            </div>
+                          </form>
+                        );
+                      }
 
-                        <div className="rounded-xl border-l-3 border-[#1c1917] bg-[#faf6f2] px-3 py-2 text-xs font-medium text-[#1c1917]">
-                          {ann.quote}
-                        </div>
-
-                        {ann.translation && (
-                          <div className="text-xs text-indigo-900">{ann.translation}</div>
-                        )}
-                        {ann.explanation && (
-                          <RichStudyText
-                            content={ann.explanation}
-                            compact
-                            className="text-xs text-[#44403c]"
-                          />
-                        )}
-                        {ann.note && (
-                          <div className="rounded-lg bg-amber-50/70 px-3 py-1.5 text-xs text-amber-950">
-                            {ann.note}
+                      return (
+                        <div
+                          key={ann.id}
+                          className="rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              {ann.isTerm && (
+                                <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-800">
+                                  {t.courseTermBadge}
+                                </span>
+                              )}
+                              <span className="text-[#9b938b]">
+                                {ann.documentName ? `${ann.documentName} · ` : ''}
+                                {ann.location}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              {ann.documentId && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenDocument(ann.documentId!, ann.location)}
+                                  className="inline-flex items-center gap-0.5 rounded-lg bg-[#f3eeea] px-2 py-1 text-[10.5px] font-medium text-[#1c1917] hover:bg-[#1c1917] hover:text-white cursor-pointer"
+                                >
+                                  {t.courseSourceLink}
+                                  <ArrowUpRight className="h-3 w-3" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingAnnId(ann.id);
+                                  setEditAnnQuote(ann.quote);
+                                  setEditAnnNote(ann.note);
+                                  setEditAnnIsTerm(ann.isTerm);
+                                }}
+                                title={t.annotationEditTitle}
+                                className="rounded-lg p-1 text-[#9b938b] hover:bg-[#f3eeea] hover:text-[#1c1917] cursor-pointer"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void onDeleteAnnotation(ann.id)}
+                                title={t.courseDeleteTitle}
+                                className="rounded-lg p-1 text-[#9b938b] hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
-                        )}
-                      </div>
-                    ))
+
+                          <div className="rounded-xl border-l-3 border-[#1c1917] bg-[#faf6f2] px-3 py-2 text-xs font-medium text-[#1c1917]">
+                            {ann.quote}
+                          </div>
+
+                          {ann.translation && (
+                            <div className="text-xs text-indigo-900">{ann.translation}</div>
+                          )}
+                          {ann.explanation && (
+                            <RichStudyText
+                              content={ann.explanation}
+                              compact
+                              className="text-xs text-[#44403c]"
+                            />
+                          )}
+                          {ann.note && (
+                            <div className="rounded-lg bg-amber-50/70 px-3 py-1.5 text-xs text-amber-950">
+                              {ann.note}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               )}

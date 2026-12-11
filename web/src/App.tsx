@@ -86,6 +86,8 @@ export default function App() {
     documents,
     annotations,
     captures,
+    connections,
+    dismissedConnectionKeys,
     reviewCards,
     dismissedReviewIds,
     homeConversations,
@@ -134,7 +136,11 @@ export default function App() {
     getDocumentBlob,
     assistReaderSelection,
     addAnnotation,
+    updateAnnotation,
     deleteAnnotation,
+    addConnection,
+    deleteConnection,
+    dismissAutoConnection,
     addQuickNoteCapture,
     openCaptureInspector,
     captureBoardImage,
@@ -491,7 +497,10 @@ export default function App() {
       <header className="z-20 flex shrink-0 items-center justify-between border-b border-[#e7e0d9] bg-[#f3eeea]/95 px-4 py-2 md:hidden">
         <button
           type="button"
-          onClick={() => setActiveView('today')}
+          onClick={() => {
+            startNewHomeConversation();
+            closeChatHistoryNow();
+          }}
           className="flex items-center gap-2 cursor-pointer"
         >
           <GeFeraWordmark size="sm" />
@@ -554,7 +563,10 @@ export default function App() {
           {/* ge-fēra Monogram Brand Seal */}
           <button
             type="button"
-            onClick={() => setActiveView('today')}
+            onClick={() => {
+              startNewHomeConversation();
+              closeChatHistoryNow();
+            }}
             title="ge-fēra"
             className="mb-2 flex items-center justify-center rounded-xl transition-transform duration-200 hover:scale-105 active:scale-95 cursor-pointer"
           >
@@ -965,6 +977,10 @@ export default function App() {
             onLaunchApprenticeFromDoc={async (courseId, documentId) => {
               await launchApprenticeFromDocument({ courseId, documentId });
             }}
+            onAddAnnotation={async (params) => {
+              await addAnnotation(params);
+            }}
+            onUpdateAnnotation={updateAnnotation}
             onDeleteAnnotation={deleteAnnotation}
             onAddQuickNote={async (params) => {
               await addQuickNoteCapture(params);
@@ -995,6 +1011,8 @@ export default function App() {
             documents={documents}
             annotations={annotations}
             captures={captures}
+            connections={connections}
+            dismissedConnectionKeys={dismissedConnectionKeys}
             sessions={sessions}
             activeDocumentId={activeDocumentId}
             targetLocation={readerTargetLocation}
@@ -1006,6 +1024,12 @@ export default function App() {
             onBackToCourse={selectCourse}
             onAssistSelection={assistReaderSelection}
             onAddAnnotation={addAnnotation}
+            onUpdateAnnotation={updateAnnotation}
+            onDeleteAnnotation={deleteAnnotation}
+            onAddConnection={addConnection}
+            onDeleteConnection={deleteConnection}
+            onDismissAutoConnection={dismissAutoConnection}
+            onInspectCapture={(captureId) => openCaptureInspector(captureId)}
             onLaunchApprentice={async (params) => {
               await launchApprenticeFromDocument(params);
             }}
