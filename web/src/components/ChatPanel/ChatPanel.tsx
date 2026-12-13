@@ -536,7 +536,7 @@ export function ChatPanel({
         setIsDraggingDoc(false);
         void handleAttachFiles(e.dataTransfer.files);
       }}
-      className="relative flex min-h-0 flex-1 flex-col"
+      className="relative flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden"
     >
       {isDraggingDoc && (
         <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#1c1917] bg-[#faf6f2]/90 backdrop-blur-xs">
@@ -565,8 +565,8 @@ export function ChatPanel({
         </div>
       )}
 
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-5 py-6">
-        <div className="mx-auto max-w-[720px] space-y-7">
+      <div ref={scrollContainerRef} className="min-h-0 min-w-0 w-full flex-1 overflow-x-hidden overflow-y-auto px-4 py-6 sm:px-5">
+        <div className="mx-auto w-full min-w-0 max-w-[720px] space-y-7">
           {messages.map((msg, idx) => {
             const isStudent = msg.role === 'student';
             const isHighlighted = highlightedMessageId === msg.id;
@@ -579,10 +579,10 @@ export function ChatPanel({
                   ref={(el) => {
                     msgRefs.current[msg.id] = el;
                   }}
-                  className="animate-ea-fade-up flex flex-col items-end"
+                  className="animate-ea-fade-up flex min-w-0 flex-col items-end"
                 >
                   <div
-                    className={`max-w-[82%] rounded-2xl px-4 py-3 text-[14.5px] leading-relaxed text-[#1c1917] transition-all duration-300 ${
+                    className={`min-w-0 max-w-[85%] overflow-hidden rounded-2xl px-4 py-3 text-[14.5px] leading-relaxed text-[#1c1917] transition-all duration-300 ${
                       isHighlighted
                         ? 'animate-ea-traceback border border-rose-300 border-l-4 border-l-rose-600 bg-white'
                         : 'bg-[#efeae4]'
@@ -633,7 +633,7 @@ export function ChatPanel({
                   <span className="text-xs font-semibold text-[#1c1917]">{apprenticeName}</span>
                 </div>
 
-                <div className="pl-8 text-[15px] leading-[1.75] text-[#292524]">
+                <div className="min-w-0 w-full pl-8 text-[15px] leading-[1.75] text-[#292524]">
                   <RichStudyText content={msg.content} compact />
 
                   {messageOpenGaps.length > 0 && (
@@ -665,7 +665,7 @@ export function ChatPanel({
                   <ApprenticeMark emotion={emotion} stage={knowledgeStage} size={26} />
                   <span className="text-xs font-semibold text-[#1c1917]">{apprenticeName}</span>
                 </div>
-                <div className="pl-8 space-y-1.5 text-[15px] leading-[1.75] text-[#292524]">
+                <div className="min-w-0 w-full pl-8 space-y-1.5 text-[15px] leading-[1.75] text-[#292524]">
                   <RichStudyText content={streamingReply} compact />
                   <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#1c1917]/60 animate-pulse" />
                 </div>

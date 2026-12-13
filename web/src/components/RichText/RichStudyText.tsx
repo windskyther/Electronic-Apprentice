@@ -93,7 +93,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   );
 
   return (
-    <div className="my-2.5 overflow-hidden rounded-xl border border-[#2f2b28] bg-[#1e1b18] text-[#f5f0eb]">
+    <div className="my-2.5 w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-[#2f2b28] bg-[#1e1b18] text-[#f5f0eb]">
       <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5 text-[10.5px] text-stone-400">
         <span className="font-mono uppercase tracking-wider">{lang || 'code'}</span>
         <button
@@ -153,16 +153,21 @@ function renderInlineNodes(text: string): React.ReactNode[] {
       nodes.push(
         <span
           key={key}
-          className="my-1 block overflow-x-auto py-1 text-center"
+          className="my-1 block w-full max-w-full overflow-x-auto overscroll-x-contain py-1 text-center"
           dangerouslySetInnerHTML={{ __html: renderKatexHtml(expr, true) }}
         />
       );
     } else if (raw.startsWith('\\(') && raw.endsWith('\\)')) {
       const expr = raw.slice(2, -2);
+      const isLongInline = expr.trim().length > 24;
       nodes.push(
         <span
           key={key}
-          className="inline-block align-baseline"
+          className={
+            isLongInline
+              ? 'inline-block max-w-full overflow-x-auto py-0.5 -my-0.5 align-middle'
+              : 'inline-block align-baseline'
+          }
           dangerouslySetInnerHTML={{ __html: renderKatexHtml(expr, false) }}
         />
       );
@@ -172,10 +177,15 @@ function renderInlineNodes(text: string): React.ReactNode[] {
       if (/^\d+(?:[.,]\d+)?$/.test(expr.trim())) {
         nodes.push(raw);
       } else {
+        const isLongInline = expr.trim().length > 24;
         nodes.push(
           <span
             key={key}
-            className="inline-block align-baseline"
+            className={
+              isLongInline
+                ? 'inline-block max-w-full overflow-x-auto py-0.5 -my-0.5 align-middle'
+                : 'inline-block align-baseline'
+            }
             dangerouslySetInnerHTML={{ __html: renderKatexHtml(expr, false) }}
           />
         );
@@ -370,7 +380,7 @@ export const RichStudyText = memo(function RichStudyText({
   const blocks = useMemo(() => parseBlocks(content), [content]);
 
   return (
-    <div className={`${compact ? 'space-y-1.5' : 'space-y-2.5'} ${className}`}>
+    <div className={`min-w-0 w-full max-w-full break-words ${compact ? 'space-y-1.5' : 'space-y-2.5'} ${className}`}>
       {blocks.map((block, idx) => {
         switch (block.type) {
           case 'code':
@@ -380,7 +390,7 @@ export const RichStudyText = memo(function RichStudyText({
             return (
               <div
                 key={idx}
-                className="my-2 overflow-x-auto rounded-xl border border-[#ece6df] bg-[#fcfaf7] px-4 py-3 text-center"
+                className="my-2 w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-[#ece6df] bg-[#fcfaf7] px-3 py-2.5 text-center sm:px-4 sm:py-3"
                 dangerouslySetInnerHTML={{ __html: renderKatexHtml(block.expr, true) }}
               />
             );
@@ -433,7 +443,7 @@ export const RichStudyText = memo(function RichStudyText({
             return (
               <div
                 key={idx}
-                className="my-2 overflow-x-auto rounded-xl border border-[#e7e0d9] bg-white"
+                className="my-2 w-full min-w-0 max-w-full overflow-x-auto rounded-xl border border-[#e7e0d9] bg-white"
               >
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>

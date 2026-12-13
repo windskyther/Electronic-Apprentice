@@ -837,7 +837,11 @@ export function HomeChat({
   }
 
   return (
-    <div ref={activeStageRef} {...dragHandlers} className="relative flex min-h-0 flex-1 flex-col">
+    <div
+      ref={activeStageRef}
+      {...dragHandlers}
+      className="relative flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden"
+    >
       {isDragging && (
         <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#1c1917] bg-[#faf6f2]/90 backdrop-blur-xs">
           <span className="inline-flex items-center gap-2 rounded-full bg-[#1c1917] px-4 py-2 text-xs font-medium text-white">
@@ -867,12 +871,12 @@ export function HomeChat({
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
-        <div className="mx-auto max-w-[720px] space-y-6">
+      <div className="min-h-0 min-w-0 w-full flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-5">
+        <div className="mx-auto w-full min-w-0 max-w-[720px] space-y-6">
           {messages.map((msg) => {
             if (msg.role === 'user') {
               return (
-                <div key={msg.id} className="animate-ea-fade-up flex flex-col items-end gap-1.5">
+                <div key={msg.id} className="animate-ea-fade-up flex min-w-0 flex-col items-end gap-1.5">
                   {msg.attachments && msg.attachments.length > 0 && (
                     <div className="flex flex-wrap justify-end gap-1.5">
                       {msg.attachments.map((att, i) => (
@@ -887,7 +891,7 @@ export function HomeChat({
                     </div>
                   )}
                   {msg.content && (
-                    <div className="max-w-[82%] rounded-2xl bg-[#efeae4] px-4 py-3 text-[14.5px] leading-relaxed text-[#1c1917]">
+                    <div className="min-w-0 max-w-[85%] overflow-hidden rounded-2xl bg-[#efeae4] px-4 py-3 text-[14.5px] leading-relaxed text-[#1c1917]">
                       <RichStudyText content={msg.content} compact />
                     </div>
                   )}
@@ -896,8 +900,8 @@ export function HomeChat({
             }
 
             return (
-              <div key={msg.id} className="animate-ea-fade-up space-y-2.5">
-                <div className="text-[15px] leading-[1.75] text-[#292524]">
+              <div key={msg.id} className="animate-ea-fade-up min-w-0 w-full space-y-2.5">
+                <div className="min-w-0 w-full text-[15px] leading-[1.75] text-[#292524]">
                   <RichStudyText content={msg.content} compact />
                 </div>
 
@@ -940,8 +944,8 @@ export function HomeChat({
 
           {isRouting &&
             (streamingReply ? (
-              <div className="space-y-1.5">
-                <div className="text-[15px] leading-[1.75] text-[#292524]">
+              <div className="min-w-0 w-full space-y-1.5">
+                <div className="min-w-0 w-full text-[15px] leading-[1.75] text-[#292524]">
                   <RichStudyText content={streamingReply} compact />
                 </div>
                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#1c1917]/60 animate-pulse" />

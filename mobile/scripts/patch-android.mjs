@@ -5,13 +5,15 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const mobileDir = path.resolve(__dirname, '..');
 const androidDir = path.join(mobileDir, 'android');
+const resDir = path.join(androidDir, 'app', 'src', 'main', 'res');
+const assetsResDir = path.join(mobileDir, 'assets', 'android-res');
 
 if (!fs.existsSync(androidDir)) {
   console.error('[patch-android] mobile/android does not exist. Run "npx cap add android" first.');
   process.exit(1);
 }
 
-// Enable LAN HTTP cleartext relay in AndroidManifest.xml (Android 9+)
+// 1. Enable LAN HTTP cleartext relay in AndroidManifest.xml (Android 9+)
 const manifestPath = path.join(androidDir, 'app', 'src', 'main', 'AndroidManifest.xml');
 if (fs.existsSync(manifestPath)) {
   const xml = fs.readFileSync(manifestPath, 'utf-8');
@@ -24,4 +26,76 @@ if (fs.existsSync(manifestPath)) {
   }
 }
 
-console.log('[patch-android] Enabled LAN cleartext relay in AndroidManifest.xml.');
+// 2. Replace default Capacitor launcher icons & splash screens with ge-fēra brand assets
+if (fs.existsSync(assetsResDir) && fs.existsSync(resDir)) {
+  // Remove Capacitor's default blue vector icon drawables to avoid duplicate resource names
+  for (const stale of [
+    path.join(resDir, 'drawable', 'ic_launcher_background.xml'),
+    path.join(resDir, 'drawable-v24', 'ic_launcher_foreground.xml'),
+  ]) {
+    if (fs.existsSync(stale)) fs.rmSync(stale, { force: true });
+  }
+
+  // Copy all mipmap-* density icon PNGs
+  for (const density of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
+    const srcDir = path.join(assetsResDir, `mipmap-${density}`);
+    const dstDir = path.join(resDir, `mipmap-${density}`);
+    if (!fs.existsSync(srcDir)) continue;
+    fs.mkdirSync(dstDir, { recursive: true });
+    for (const file of fs.readdirSync(srcDir)) {
+      if (file.endsWith('.png')) {
+        fs.copyFileSync(path.join(srcDir, file), path.join(dstDir, file));
+      }
+    }
+  }
+
+  // Write warm-paper adaptive icon background color (unique name avoids any conflict with template colors.xml)
+  const valuesDir = path.join(resDir, 'values');
+  fs.mkdirSync(valuesDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(valuesDir, 'gf_launcher_bg.xml'),
+    [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<resources>',
+      '    <color name="gf_launcher_bg">#FAF6F2</color>',
+      '</resources>',
+      '',
+    ].join('\n'),
+    'utf-8'
+  );
+
+  const anydpiDir = path.join(resDir, 'mipmap-anydpi-v26');
+  fs.mkdirSync(anydpiDir, { recursive: true });
+  const adaptiveXml = [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">',
+    '    <background android:drawable="@color/gf_launcher_bg" />',
+    '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />',
+    '</adaptive-icon>',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(anydpiDir, 'ic_launcher.xml'), adaptiveXml, 'utf-8');
+  fs.writeFileSync(path.join(anydpiDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf-8');
+
+  // Replace Capacitor default blue splash across drawable & drawable-port-*/drawable-land-*
+  const portSplash = path.join(assetsResDir, 'drawable', 'splash.png');
+  const landSplash = path.join(assetsResDir, 'drawable-land', 'splash.png');
+  if (fs.existsSync(portSplash)) {
+    for (const entry of fs.readdirSync(resDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name === 'drawable' || entry.name.startsWith('drawable-port')) {
+        const target = path.join(resDir, entry.name, 'splash.png');
+        if (entry.name === 'drawable' || fs.existsSync(target)) {
+          fs.copyFileSync(portSplash, target);
+        }
+      } else if (entry.name.startsWith('drawable-land') && fs.existsSync(landSplash)) {
+        const target = path.join(resDir, entry.name, 'splash.png');
+        if (fs.existsSync(target)) {
+          fs.copyFileSync(landSplash, target);
+        }
+      }
+    }
+  }
+}
+
+console.log('[patch-android] Applied LAN cleartext config, ge-fēra adaptive launcher icons, and splash screens.');

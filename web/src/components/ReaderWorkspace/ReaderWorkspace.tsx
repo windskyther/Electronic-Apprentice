@@ -530,7 +530,7 @@ export function ReaderWorkspace({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e7e0d9] bg-white/90 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <button
@@ -631,13 +631,13 @@ export function ReaderWorkspace({
         </div>
       </header>
 
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+      <div className="relative flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden lg:flex-row">
         <div
           onMouseUp={captureBrowserSelection}
           onTouchEnd={captureBrowserSelection}
-          className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-28 sm:px-8 lg:pb-5"
+          className="min-h-0 min-w-0 w-full flex-1 overflow-x-hidden overflow-y-auto px-4 pt-5 pb-28 sm:px-8 lg:pb-5"
         >
-          <div className="mx-auto max-w-[760px] space-y-4">
+          <div className="mx-auto w-full min-w-0 max-w-[760px] space-y-4">
             {activeDoc.fileType === 'pdf' ? (
               <div className="space-y-4">
                 {pdfLoading && (
@@ -657,7 +657,7 @@ export function ReaderWorkspace({
                   </div>
                 )}
 
-                <div className="rounded-2xl border border-[#e7e0d9] bg-white p-5 copilot-card-shadow">
+                <div className="min-w-0 w-full overflow-hidden rounded-2xl border border-[#e7e0d9] bg-white p-5 copilot-card-shadow">
                   <div className="mb-2.5 flex items-center justify-between border-b border-[#f0eae4] pb-2">
                     <span className="text-xs font-semibold text-[#1c1917]">{currentLocation}</span>
                     <button
@@ -678,7 +678,7 @@ export function ReaderWorkspace({
                 </div>
               </div>
             ) : (
-              <article className="rounded-3xl border border-[#e7e0d9] bg-white px-6 py-7 copilot-card-shadow sm:px-9 sm:py-9">
+              <article className="min-w-0 w-full overflow-hidden rounded-3xl border border-[#e7e0d9] bg-white px-5 py-6 copilot-card-shadow sm:px-9 sm:py-9">
                 <RichStudyText content={activePageText} className="text-[14.5px] text-[#292524]" />
               </article>
             )}

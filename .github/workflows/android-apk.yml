@@ -44,7 +44,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Patch AndroidManifest for LAN sync
+      - name: Patch AndroidManifest, ge-fēra launcher icons & splash
         run: node mobile/scripts/patch-android.mjs
 
       - name: Build Debug APK
