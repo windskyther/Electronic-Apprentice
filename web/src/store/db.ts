@@ -72,6 +72,7 @@ export interface AppSettings {
   apiKey: string;
   model: string;
   visionModel?: string;
+  searchApiKey?: string;
   ttsVoiceURI?: string;
   ttsRate?: number;
   privacyRedact?: boolean;
@@ -86,6 +87,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
   model: 'deepseek-chat',
   visionModel: '',
+  searchApiKey: '',
   ttsVoiceURI: '',
   ttsRate: 1.05,
   privacyRedact: true,

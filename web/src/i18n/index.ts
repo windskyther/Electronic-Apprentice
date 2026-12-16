@@ -193,6 +193,8 @@ export interface Translations {
   homePlaceholder: string;
   homeDropOverlay: string;
   homeAttachTitle: string;
+  homeWebSearchLabel: string;
+  homeWebSearchTitle: string;
   homeNewChat: string;
   homeChatsTitle: string;
   homeChatsEmpty: string;
@@ -283,6 +285,8 @@ export interface Translations {
   // Week 2: Capture, Sketchpad & Voice
   settingsVisionModel: string;
   settingsVisionPlaceholder: string;
+  settingsSearchKey: string;
+  settingsSearchKeyPlaceholder: string;
   settingsVoiceLabel: string;
   settingsVoiceAuto: string;
   settingsVoiceRate: string;
@@ -568,6 +572,8 @@ const zh: Translations = {
   homePlaceholder: '提问、记笔记，或拖入资料…',
   homeDropOverlay: '松开添加资料',
   homeAttachTitle: '上传资料',
+  homeWebSearchLabel: '联网',
+  homeWebSearchTitle: '联网搜索',
   homeNewChat: '新对话',
   homeChatsTitle: '对话记录',
   homeChatsEmpty: '暂无对话',
@@ -660,6 +666,8 @@ const zh: Translations = {
   codeCopied: '已复制',
   settingsVisionModel: '视觉模型（可选）',
   settingsVisionPlaceholder: '留空则复用主模型',
+  settingsSearchKey: '搜索 Key（可选）',
+  settingsSearchKeyPlaceholder: '留空使用内置联网',
   settingsVoiceLabel: '朗读音色',
   settingsVoiceAuto: '自动优选',
   settingsVoiceRate: '语速',
@@ -944,6 +952,8 @@ const en: Translations = {
   homePlaceholder: 'Ask, jot a note, or drop files…',
   homeDropOverlay: 'Drop files to attach',
   homeAttachTitle: 'Attach files',
+  homeWebSearchLabel: 'Web',
+  homeWebSearchTitle: 'Web search',
   homeNewChat: 'New Chat',
   homeChatsTitle: 'Chats',
   homeChatsEmpty: 'No chats yet',
@@ -1036,6 +1046,8 @@ const en: Translations = {
   codeCopied: 'Copied',
   settingsVisionModel: 'Vision Model (optional)',
   settingsVisionPlaceholder: 'Leave blank to reuse primary model',
+  settingsSearchKey: 'Search Key (optional)',
+  settingsSearchKeyPlaceholder: 'Leave blank for built-in search',
   settingsVoiceLabel: 'Voice',
   settingsVoiceAuto: 'Auto (Best)',
   settingsVoiceRate: 'Speed',

@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import { redactChatMessages } from '../privacy/redact.js';
 import type { ChatMessage } from '../prompts/index.js';
+import { applyNativeWebSearchParams } from '../study/webSearch.js';
 
 export interface LLMConfig {
   baseUrl: string;
@@ -20,6 +21,8 @@ export interface CompleteJsonOptions {
   streamField?: string;
   /** Invoked with the incrementally decoded string value of `streamField` */
   onStreamText?: (partialText: string) => void;
+  /** Enable provider-native web search parameters when supported by the configured endpoint */
+  webSearch?: boolean;
 }
 
 export interface LLMClient {
@@ -455,7 +458,8 @@ export class OpenAICompatibleClient implements LLMClient {
   private async requestRaw(
     messages: ChatMessage[],
     temperature: number,
-    useJsonMode: boolean
+    useJsonMode: boolean,
+    enableWebSearch = false
   ): Promise<string> {
     const fetchFn = this.config.fetchImpl ?? globalThis.fetch;
     const url = resolveCompletionsUrl(this.config.baseUrl);
@@ -481,6 +485,8 @@ export class OpenAICompatibleClient implements LLMClient {
     if (useJsonMode) {
       body.response_format = { type: 'json_object' };
     }
+    const nativeSearchApplied =
+      enableWebSearch && applyNativeWebSearchParams(this.config.baseUrl, body);
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -500,9 +506,12 @@ export class OpenAICompatibleClient implements LLMClient {
 
     const text = await res.text();
     if (!res.ok) {
-      // Broad fallback: many vLLM / SGLang / university gateways reject `response_format` with 400/422/500
+      // Broad fallback: many vLLM / SGLang / university gateways reject `response_format` or provider search params
       if (useJsonMode && (res.status === 400 || res.status === 422 || res.status === 500)) {
-        return this.requestRaw(messages, temperature, false);
+        return this.requestRaw(messages, temperature, false, enableWebSearch);
+      }
+      if (nativeSearchApplied && (res.status === 400 || res.status === 422)) {
+        return this.requestRaw(messages, temperature, false, false);
       }
       throw new Error(`LLM API 请求失败 (${res.status}): ${text.slice(0, 300)}`);
     }
@@ -514,7 +523,8 @@ export class OpenAICompatibleClient implements LLMClient {
     messages: ChatMessage[],
     temperature: number,
     useJsonMode: boolean,
-    onRawUpdate: (assembled: string) => void
+    onRawUpdate: (assembled: string) => void,
+    enableWebSearch = false
   ): Promise<string> {
     const fetchFn = this.config.fetchImpl ?? globalThis.fetch;
     const url = resolveCompletionsUrl(this.config.baseUrl);
@@ -540,6 +550,8 @@ export class OpenAICompatibleClient implements LLMClient {
     if (useJsonMode) {
       body.response_format = { type: 'json_object' };
     }
+    const nativeSearchApplied =
+      enableWebSearch && applyNativeWebSearchParams(this.config.baseUrl, body);
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -557,7 +569,10 @@ export class OpenAICompatibleClient implements LLMClient {
     if (!res.ok) {
       const errText = await res.text();
       if (useJsonMode && (res.status === 400 || res.status === 422 || res.status === 500)) {
-        return this.requestRawStream(messages, temperature, false, onRawUpdate);
+        return this.requestRawStream(messages, temperature, false, onRawUpdate, enableWebSearch);
+      }
+      if (nativeSearchApplied && (res.status === 400 || res.status === 422)) {
+        return this.requestRawStream(messages, temperature, false, onRawUpdate, false);
       }
       throw new Error(`LLM API 请求失败 (${res.status}): ${errText.slice(0, 300)}`);
     }
@@ -649,6 +664,7 @@ export class OpenAICompatibleClient implements LLMClient {
     const temperature = options.temperature ?? this.config.temperature ?? 0.2;
     const maxRetries = options.maxRetries ?? 2;
     const shouldStream = Boolean(options.streamField && options.onStreamText);
+    const enableWebSearch = Boolean(options.webSearch);
 
     let workingMessages = [...messages];
     let lastError: unknown;
@@ -662,15 +678,26 @@ export class OpenAICompatibleClient implements LLMClient {
         if (shouldStream && options.streamField && options.onStreamText) {
           const field = options.streamField;
           const emit = options.onStreamText;
-          raw = await this.requestRawStream(workingMessages, temperature, useJsonMode, (assembled) => {
-            const partial = extractStreamingJsonStringField(assembled, field);
-            if (partial !== null && partial !== lastEmitted) {
-              lastEmitted = partial;
-              emit(partial);
-            }
-          });
+          raw = await this.requestRawStream(
+            workingMessages,
+            temperature,
+            useJsonMode,
+            (assembled) => {
+              const partial = extractStreamingJsonStringField(assembled, field);
+              if (partial !== null && partial !== lastEmitted) {
+                lastEmitted = partial;
+                emit(partial);
+              }
+            },
+            enableWebSearch && attempt === 0
+          );
         } else {
-          raw = await this.requestRaw(workingMessages, temperature, useJsonMode);
+          raw = await this.requestRaw(
+            workingMessages,
+            temperature,
+            useJsonMode,
+            enableWebSearch && attempt === 0
+          );
         }
         const json = extractJsonObject(raw);
         const result = schema.safeParse(json);

@@ -11,6 +11,7 @@ export * from './study/search.js';
 export * from './study/review.js';
 export * from './study/assist.js';
 export * from './study/router.js';
+export * from './study/webSearch.js';
 export * from './study/capture.js';
 export * from './study/sync.js';
 export * from './study/mqttWs.js';

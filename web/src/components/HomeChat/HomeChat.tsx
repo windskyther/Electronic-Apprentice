@@ -7,6 +7,7 @@ import {
   Eye,
   FileText,
   FolderKanban,
+  Globe,
   Loader2,
   Mic,
   Paperclip,
@@ -58,7 +59,8 @@ interface HomeChatProps {
   onSend: (
     text: string,
     files: ParsedDocumentWithBinary[],
-    images: Array<{ fileName: string; dataUrl: string }>
+    images: Array<{ fileName: string; dataUrl: string }>,
+    options?: { webSearch?: boolean }
   ) => Promise<void>;
   onClearMessages: () => Promise<void>;
   onTriggerAction: (action: HomeRouteActionBadge) => void;
@@ -108,6 +110,14 @@ export function HomeChat({
   const [isParsing, setIsParsing] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [interimVoice, setInterimVoice] = useState('');
+  const [webSearchEnabled, setWebSearchEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('gf_home_web_search') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [fileErr, setFileErr] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [activeReviewId, setActiveReviewId] = useState<string | null>(null);
@@ -445,7 +455,19 @@ export function HomeChat({
     setStagedFiles([]);
     setStagedImages([]);
     setFileErr(null);
-    await onSend(text, filesToSend, imagesToSend);
+    await onSend(text, filesToSend, imagesToSend, { webSearch: webSearchEnabled });
+  };
+
+  const toggleWebSearch = () => {
+    setWebSearchEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('gf_home_web_search', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
   };
 
   const openReviewDrawer = (cardId: string) => {
@@ -770,6 +792,22 @@ export function HomeChat({
           >
             {isListening ? <Square className="h-3 w-3 fill-current" /> : <Mic className="h-3.5 w-3.5" />}
           </button>
+
+          <button
+            type="button"
+            disabled={isRouting}
+            onClick={toggleWebSearch}
+            title={t.homeWebSearchTitle}
+            aria-pressed={webSearchEnabled}
+            className={`flex h-7 items-center justify-center gap-1 rounded-full border transition-all active:scale-95 disabled:opacity-50 cursor-pointer ${
+              webSearchEnabled
+                ? 'border-teal-600/35 bg-teal-50 px-2.5 text-[11.5px] font-medium text-teal-800'
+                : 'w-7 border-[#e7e0d9] bg-white text-[#44403c] hover:bg-[#f5f0eb] hover:text-[#1c1917]'
+            }`}
+          >
+            <Globe className="h-3.5 w-3.5 shrink-0" />
+            {webSearchEnabled && <span>{t.homeWebSearchLabel}</span>}
+          </button>
         </div>
 
         <button
@@ -906,7 +944,8 @@ export function HomeChat({
                 </div>
 
                 {((msg.actions && msg.actions.length > 0) ||
-                  (msg.citations && msg.citations.length > 0)) && (
+                  (msg.citations && msg.citations.length > 0) ||
+                  (msg.webSources && msg.webSources.length > 0)) && (
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     {msg.actions?.map((act, idx) => {
                       const Icon = ACTION_ICON[act.target];
@@ -935,6 +974,20 @@ export function HomeChat({
                         <span className="max-w-[180px] truncate">{cit.title}</span>
                         <ArrowUpRight className="h-3 w-3 text-[#9b938b]" />
                       </button>
+                    ))}
+
+                    {msg.webSources?.map((src, idx) => (
+                      <a
+                        key={`w_${idx}`}
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full border border-teal-200/80 bg-teal-50/50 px-2.5 py-1 text-[11px] font-medium text-teal-900 transition-colors hover:border-teal-600 hover:bg-teal-50"
+                      >
+                        <Globe className="h-3 w-3 shrink-0 text-teal-700" />
+                        <span className="max-w-[180px] truncate">{src.title}</span>
+                        <ArrowUpRight className="h-3 w-3 shrink-0 text-teal-700/80" />
+                      </a>
                     ))}
                   </div>
                 )}

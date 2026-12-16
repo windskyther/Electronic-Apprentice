@@ -53,6 +53,72 @@ export function getPlatformFetch(): typeof fetch {
   };
 }
 
+interface CapacitorBridgeGlobals {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    Plugins?: {
+      CapacitorHttp?: {
+        request: (opts: {
+          url: string;
+          method?: string;
+          headers?: Record<string, string>;
+          data?: unknown;
+        }) => Promise<{ status: number; data: unknown; headers?: Record<string, string> }>;
+      };
+    };
+  };
+}
+
+export function isCapacitorNativeRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as CapacitorBridgeGlobals).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
+/**
+ * Native CORS-free fetch strictly for web search requests:
+ * - Tauri desktop -> Rust HTTP plugin
+ * - Android Capacitor -> built-in CapacitorHttp (leaves global fetch untouched for SSE streaming)
+ * - Web -> standard browser fetch
+ */
+export function getWebSearchFetch(): typeof fetch {
+  if (isTauriRuntime()) {
+    return getPlatformFetch();
+  }
+  const capHttp =
+    typeof window !== 'undefined'
+      ? (window as unknown as CapacitorBridgeGlobals).Capacitor?.Plugins?.CapacitorHttp
+      : undefined;
+  if (isCapacitorNativeRuntime() && capHttp?.request) {
+    return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const headers: Record<string, string> = {};
+      if (init?.headers) {
+        new Headers(init.headers).forEach((value, key) => {
+          headers[key] = value;
+        });
+      }
+      let data: unknown = init?.body;
+      if (typeof data === 'string' && headers['content-type']?.includes('application/json')) {
+        try {
+          data = JSON.parse(data);
+        } catch {
+          // keep raw string
+        }
+      }
+      const res = await capHttp.request({
+        url,
+        method: (init?.method || 'GET').toUpperCase(),
+        headers,
+        data,
+      });
+      const bodyStr = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '');
+      return new Response(bodyStr, { status: res.status || 200 });
+    };
+  }
+  return globalThis.fetch.bind(globalThis);
+}
+
 export async function setDesktopAlwaysOnTop(pinned: boolean): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   const { invoke } = await import('@tauri-apps/api/core');

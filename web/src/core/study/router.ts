@@ -3,6 +3,7 @@ import type { ReferenceDocument } from '../documents/chunker.js';
 import type { LLMClient } from '../llm/client.js';
 import type { ChatMessage } from '../prompts/index.js';
 import type { Course, CourseCategory, KnowledgeMatch } from './types.js';
+import type { WebSearchResult } from './webSearch.js';
 
 export type HomeRouteTarget = 'none' | 'course' | 'reader' | 'apprentice';
 
@@ -28,6 +29,10 @@ export interface HomeChatMessage {
     documentId?: string;
     sessionId?: string;
     location?: string;
+  }>;
+  webSources?: Array<{
+    title: string;
+    url: string;
   }>;
   timestamp: number;
 }
@@ -125,11 +130,15 @@ export type HomeRouteDecision = z.infer<typeof HomeRouteDecisionSchema>;
 export interface HomeRouteContext {
   userText: string;
   language?: 'zh' | 'en';
+  /** Local wall-clock date/time string so the LLM always knows today's real date */
+  currentDateTime?: string;
   attachedFiles: Array<{ fileName: string; fileType: string; excerpt: string }>;
   courses: Course[];
   documents: ReferenceDocument[];
   sessions: Array<{ id: string; courseId?: string; title: string; masteryScore: number }>;
   knowledgeHits: KnowledgeMatch[];
+  webSearch?: boolean;
+  webResults?: WebSearchResult[];
   recentMessages?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
@@ -171,6 +180,14 @@ export function buildHomeRouterMessages(ctx: HomeRouteContext): ChatMessage[] {
           .join('\n')
       : '（无命中）';
 
+  const webBlock =
+    ctx.webResults && ctx.webResults.length > 0
+      ? ctx.webResults
+          .slice(0, 5)
+          .map((w, idx) => `[W${idx + 1}] ${w.title} (${w.url})\n${w.snippet}`)
+          .join('\n')
+      : '';
+
   const attachmentBlock =
     ctx.attachedFiles.length > 0
       ? ctx.attachedFiles
@@ -190,6 +207,17 @@ export function buildHomeRouterMessages(ctx: HomeRouteContext): ChatMessage[] {
       : '';
 
   const isEn = ctx.language === 'en';
+  const nowLabel =
+    ctx.currentDateTime ??
+    new Date().toLocaleString(isEn ? 'en-US' : 'zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      weekday: 'long',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
   return [
     {
       role: 'system',
@@ -228,6 +256,7 @@ export function buildHomeRouterMessages(ctx: HomeRouteContext): ChatMessage[] {
     {
       role: 'user',
       content: `语言：${isEn ? 'en' : 'zh'}
+当前日期与时间：${nowLabel}
 已有课程：
 ${courseList || '（暂无）'}
 
@@ -239,7 +268,7 @@ ${sessionList || '（暂无）'}
 
 本地知识库检索命中：
 ${hitBlock}
-
+${webBlock ? `\n实时联网检索结果（回答时优先结合这些最新信息并保持简洁）：\n${webBlock}\n` : ''}
 ${historyBlock ? `最近对话：\n${historyBlock}\n\n` : ''}本次上传附件：
 ${attachmentBlock}
 
@@ -267,6 +296,7 @@ export class StudyRouterEngine {
       temperature: 0.2,
       streamField: options?.onReplyStream ? 'reply' : undefined,
       onStreamText: options?.onReplyStream,
+      webSearch: ctx.webSearch,
     });
   }
 }

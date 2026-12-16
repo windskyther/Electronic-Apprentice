@@ -28,6 +28,13 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    proxy: {
+      '/api/bing-news': {
+        target: 'https://cn.bing.com',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api\/bing-news/, '/news/search'),
+      },
+    },
     fs: {
       allow: [resolve(__dirname, '..')],
     },

@@ -14,6 +14,7 @@ import {
   StudyRouterEngine,
   appendMessage,
   applyExtractionPatch,
+  applyNativeWebSearchParams,
   applyUncertainSpanFix,
   buildApprenticeTeachMessages,
   buildStudyMaterialDigest,
@@ -27,6 +28,7 @@ import {
   deriveEcdhSessionKey,
   deriveRoomCrypto,
   detectCaptureConflict,
+  detectNativeWebSearchProvider,
   encodeConnectPacket,
   encodePublishPacket,
   encodeSubscribePacket,
@@ -41,7 +43,9 @@ import {
   getMessageText,
   mergeWorkspaceSnapshot,
   normalizePairingCode,
+  parseBingRssItems,
   parseDocxArrayBuffer,
+  performWebSearch,
   redactSensitiveText,
   resolveCaptureConflict,
   resolveCompletionsUrl,
@@ -1562,5 +1566,123 @@ describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist
     });
     expect(lab.contentMarkdown).toContain('实验报告');
     expect(lab.contentMarkdown).toContain('[1]');
+  });
+
+  it('supports native provider web search params, DeepSeek Search API, live clock, and RSS parsing', async () => {
+    expect(
+      detectNativeWebSearchProvider('https://dashscope.aliyuncs.com/compatible-mode/v1')
+    ).toBe('dashscope');
+    expect(detectNativeWebSearchProvider('https://open.bigmodel.cn/api/paas/v4')).toBe('zhipu');
+    expect(detectNativeWebSearchProvider('https://openrouter.ai/api/v1')).toBe('openrouter');
+    expect(detectNativeWebSearchProvider('https://api.deepseek.com/v1')).toBe('deepseek');
+    expect(detectNativeWebSearchProvider('http://localhost:11434/v1')).toBeNull();
+
+    const dsBody: Record<string, unknown> = { model: 'deepseek-chat' };
+    expect(applyNativeWebSearchParams('https://api.deepseek.com/v1', dsBody)).toBe(true);
+    expect(Array.isArray(dsBody.tools)).toBe(true);
+
+    const qwenBody: Record<string, unknown> = { model: 'qwen-plus' };
+    expect(
+      applyNativeWebSearchParams('https://dashscope.aliyuncs.com/compatible-mode/v1', qwenBody)
+    ).toBe(true);
+    expect(qwenBody.enable_search).toBe(true);
+
+    const zhipuBody: Record<string, unknown> = { model: 'glm-4-flash' };
+    expect(applyNativeWebSearchParams('https://open.bigmodel.cn/api/paas/v4', zhipuBody)).toBe(
+      true
+    );
+    expect(Array.isArray(zhipuBody.tools)).toBe(true);
+
+    const orBody: Record<string, unknown> = { model: 'deepseek/deepseek-chat' };
+    expect(applyNativeWebSearchParams('https://openrouter.ai/api/v1', orBody)).toBe(true);
+    expect(orBody.model).toBe('deepseek/deepseek-chat:online');
+
+    // Verify DeepSeek official standalone Search API reuses DeepSeek API key
+    let dsSearchUrl = '';
+    const dsResults = await performWebSearch({
+      query: '今天有什么科技新闻',
+      llmBaseUrl: 'https://api.deepseek.com/v1',
+      llmApiKey: 'sk-ds-test',
+      fetchImpl: async (input) => {
+        dsSearchUrl = String(input);
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                title: '每日科技速递',
+                url: 'https://news.example.cn/tech',
+                summary: '今日重要科技进展摘要',
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      },
+    });
+    expect(dsSearchUrl).toBe('https://api.deepseek.com/v1/tools/search');
+    expect(dsResults).toEqual([
+      {
+        title: '每日科技速递',
+        url: 'https://news.example.cn/tech',
+        snippet: '今日重要科技进展摘要',
+      },
+    ]);
+
+    // Verify OpenAICompatibleClient passes enable_search on DashScope, injects real-time clock & webResults
+    let capturedBody = '';
+    const mockDashFetch: typeof fetch = async (_input, init) => {
+      capturedBody = String(init?.body ?? '');
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"reply":"最新进展已查到","route":"none","autoNavigate":false}' } }],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const client = new OpenAICompatibleClient({
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      apiKey: 'sk-qwen',
+      model: 'qwen-plus',
+      fetchImpl: mockDashFetch,
+    });
+    const decision = await new StudyRouterEngine(client).route({
+      userText: '2026年最新进展',
+      currentDateTime: '2026/12/16 星期三 14:50',
+      attachedFiles: [],
+      courses: [],
+      documents: [],
+      sessions: [],
+      knowledgeHits: [],
+      webSearch: true,
+      webResults: [
+        {
+          title: '2026 进展报告',
+          url: 'https://example.org/2026',
+          snippet: '最新研究摘要内容',
+        },
+      ],
+    });
+    expect(decision.reply).toBe('最新进展已查到');
+    expect(capturedBody).toContain('"enable_search":true');
+    expect(capturedBody).toContain('2026/12/16 星期三 14:50');
+    expect(capturedBody).toContain('2026 进展报告');
+
+    // Verify Bing CN News RSS parsing & performWebSearch routing
+    const rssXml = `<rss><channel><item><title><![CDATA[归并排序详解]]></title><link>https://example.com/merge</link><description>时间复杂度 &lt;b&gt;O(n log n)&lt;/b&gt;</description></item></channel></rss>`;
+    const parsedRss = parseBingRssItems(rssXml, 3);
+    expect(parsedRss).toHaveLength(1);
+    expect(parsedRss[0]).toEqual({
+      title: '归并排序详解',
+      url: 'https://example.com/merge',
+      snippet: '时间复杂度 O(n log n)',
+    });
+
+    const rssResults = await performWebSearch({
+      query: '归并排序',
+      preferNoCorsRss: true,
+      fetchImpl: async () => new Response(rssXml, { status: 200 }),
+    });
+    expect(rssResults[0].title).toBe('归并排序详解');
   });
 });

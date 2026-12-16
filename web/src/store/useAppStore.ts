@@ -14,8 +14,10 @@ import {
   createEmptyBrain,
   createReviewCard,
   detectCaptureConflict,
+  detectNativeWebSearchProvider,
   enqueueSyncEnvelope,
   mergeWorkspaceSnapshot,
+  performWebSearch,
   resolveCaptureConflict,
   retrieveRelevantExcerpts,
   scheduleNextReview,
@@ -47,7 +49,13 @@ import {
 } from '@core/index.js';
 import { PRESET_SCENARIOS } from '../presets/index.js';
 import { buildStarterCourseBundles } from '../presets/courses.js';
-import { broadcastCrossWindowSync, getPlatformFetch } from '../platform/desktop.js';
+import {
+  broadcastCrossWindowSync,
+  getPlatformFetch,
+  getWebSearchFetch,
+  isCapacitorNativeRuntime,
+  isTauriRuntime,
+} from '../platform/desktop.js';
 import {
   DEFAULT_SETTINGS,
   db,
@@ -132,7 +140,10 @@ interface AppState {
     images?: Array<{
       fileName: string;
       dataUrl: string;
-    }>
+    }>,
+    options?: {
+      webSearch?: boolean;
+    }
   ) => Promise<void>;
   selectHomeConversation: (conversationId: string) => void;
   startNewHomeConversation: () => void;
@@ -988,7 +999,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     void broadcastCrossWindowSync();
   },
 
-  sendHomeMessage: async (rawText, files = [], images = []) => {
+  sendHomeMessage: async (rawText, files = [], images = [], options) => {
     const text = rawText.trim();
     if ((!text && files.length === 0 && images.length === 0) || get().isRoutingHome) return;
 
@@ -1155,6 +1166,38 @@ export const useAppStore = create<AppState>((set, get) => ({
           )
         : [];
 
+      const webSearchEnabled = Boolean(options?.webSearch);
+      const nativeProvider = detectNativeWebSearchProvider(stateSnap.settings.baseUrl);
+      const hasCustomSearchKey = Boolean(stateSnap.settings.searchApiKey?.trim());
+      // Run pre-search for DeepSeek (uses official /v1/tools/search), non-native endpoints, Demo mode, or custom search keys
+      const shouldFetchWeb =
+        webSearchEnabled &&
+        Boolean(text) &&
+        (hasCustomSearchKey ||
+          nativeProvider === 'deepseek' ||
+          !nativeProvider ||
+          stateSnap.settings.mode === 'demo');
+
+      const webResults = shouldFetchWeb
+        ? await performWebSearch({
+            query: text,
+            language: stateSnap.settings.language,
+            searchApiKey: stateSnap.settings.searchApiKey,
+            llmBaseUrl: stateSnap.settings.mode === 'live' ? stateSnap.settings.baseUrl : undefined,
+            llmApiKey: stateSnap.settings.mode === 'live' ? stateSnap.settings.apiKey : undefined,
+            preferNoCorsRss: isTauriRuntime() || isCapacitorNativeRuntime(),
+            useDevProxy: Boolean(import.meta.env.DEV),
+            fetchImpl: getWebSearchFetch(),
+            limit: 4,
+          })
+        : [];
+
+      // Enable provider-native server-side web search tool when provider supports it and no pre-fetched results already ground the prompt
+      const enableNativeSearchTool =
+        webSearchEnabled &&
+        Boolean(nativeProvider) &&
+        (nativeProvider !== 'deepseek' || webResults.length === 0);
+
       const router = new StudyRouterEngine(buildClient(stateSnap.settings));
       const decision = await router.route(
         {
@@ -1178,6 +1221,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             masteryScore: s.brain.masteryScore,
           })),
           knowledgeHits,
+          webSearch: enableNativeSearchTool,
+          webResults,
           recentMessages: previousMessages.slice(-4).map((m) => ({
             role: m.role,
             content: m.content,
@@ -1377,12 +1422,18 @@ export const useAppStore = create<AppState>((set, get) => ({
           location: h.location,
         }));
 
+      const webSources =
+        webResults.length > 0
+          ? webResults.slice(0, 3).map((w) => ({ title: w.title, url: w.url }))
+          : undefined;
+
       const assistantMsg: HomeChatMessage = {
         id: `hm_a_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         role: 'assistant',
         content: decision.reply,
         actions: actions.length > 0 ? actions : undefined,
         citations: citations.length > 0 ? citations : undefined,
+        webSources,
         timestamp: Date.now(),
       };
 

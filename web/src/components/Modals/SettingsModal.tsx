@@ -36,6 +36,7 @@ export function SettingsModal({
   const [apiKey, setApiKey] = useState(settings.apiKey);
   const [model, setModel] = useState(settings.model);
   const [visionModel, setVisionModel] = useState(settings.visionModel ?? '');
+  const [searchApiKey, setSearchApiKey] = useState(settings.searchApiKey ?? '');
   const [ttsVoiceURI, setTtsVoiceURI] = useState(settings.ttsVoiceURI ?? '');
   const [ttsRate, setTtsRate] = useState(settings.ttsRate ?? 1.05);
   const [privacyRedact, setPrivacyRedact] = useState(settings.privacyRedact ?? true);
@@ -62,6 +63,7 @@ export function SettingsModal({
       setApiKey(settings.apiKey);
       setModel(settings.model);
       setVisionModel(settings.visionModel ?? '');
+      setSearchApiKey(settings.searchApiKey ?? '');
       setTtsVoiceURI(settings.ttsVoiceURI ?? '');
       setTtsRate(settings.ttsRate ?? 1.05);
       setPrivacyRedact(settings.privacyRedact ?? true);
@@ -142,6 +144,7 @@ export function SettingsModal({
       apiKey: apiKey.trim(),
       model: model.trim(),
       visionModel: visionModel.trim(),
+      searchApiKey: searchApiKey.trim(),
       ttsVoiceURI,
       ttsRate,
       privacyRedact,
@@ -391,17 +394,31 @@ export function SettingsModal({
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#44403c]">
-                  {t.settingsVisionModel}
-                </label>
-                <input
-                  type="text"
-                  value={visionModel}
-                  onChange={(e) => setVisionModel(e.target.value)}
-                  placeholder={t.settingsVisionPlaceholder}
-                  className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-2 font-mono text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
-                />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#44403c]">
+                    {t.settingsVisionModel}
+                  </label>
+                  <input
+                    type="text"
+                    value={visionModel}
+                    onChange={(e) => setVisionModel(e.target.value)}
+                    placeholder={t.settingsVisionPlaceholder}
+                    className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-2 font-mono text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#44403c]">
+                    {t.settingsSearchKey}
+                  </label>
+                  <input
+                    type="password"
+                    value={searchApiKey}
+                    onChange={(e) => setSearchApiKey(e.target.value)}
+                    placeholder={t.settingsSearchKeyPlaceholder}
+                    className="w-full rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-2 font-mono text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div className="flex items-center justify-between gap-2 pt-1">
