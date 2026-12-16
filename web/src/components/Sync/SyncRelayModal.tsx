@@ -1,225 +1,211 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Brain,
   Camera,
   Check,
-  Laptop,
+  Copy,
   Loader2,
   RefreshCw,
+  RotateCw,
   Send,
-  Smartphone,
   Unplug,
   Wifi,
   X,
 } from 'lucide-react';
 import {
-  LanDirectAdapter,
+  detectLocalDevice,
   flushOfflineQueue,
+  formatPairingCode,
+  normalizePairingCode,
   type ConflictResolutionStrategy,
   type HandoffStatePayload,
+  type P2PCodeSyncClient,
+  type P2PSyncSnapshot,
   type StudyCapture,
   type SyncConflictItem,
-  type SyncDeviceInfo,
   type SyncEnvelope,
+  type WorkspaceSyncPayload,
 } from '@core/index.js';
 import { useI18n } from '../../i18n/index.js';
-import {
-  getDesktopLanSyncStatus,
-  isTauriRuntime,
-  publishDesktopLanEnvelope,
-  startDesktopLanSync,
-  stopDesktopLanSync,
-  type LanSyncStatus,
-} from '../../platform/desktop.js';
+import { isTauriRuntime } from '../../platform/desktop.js';
 import type { StudySession } from '../../store/db.js';
-import { QrCodeSvg } from './QrCodeSvg.js';
 
 interface SyncRelayModalProps {
   open: boolean;
+  syncClient: P2PCodeSyncClient;
+  syncState: P2PSyncSnapshot;
   currentHandoff: HandoffStatePayload;
   latestCapture: StudyCapture | null;
   activeSession: StudySession | null;
   offlineQueue: SyncEnvelope[];
   conflicts: SyncConflictItem[];
+  buildWorkspaceSnapshot: (options?: {
+    requestReply?: boolean;
+    includeLargeMedia?: boolean;
+  }) => WorkspaceSyncPayload;
   onClose: () => void;
-  onReceiveEnvelope: (envelope: SyncEnvelope) => Promise<string>;
   onQueueEnvelope: (envelope: SyncEnvelope) => void;
   onSetOfflineQueue: (queue: SyncEnvelope[]) => void;
   onResolveConflict: (conflictId: string, strategy: ConflictResolutionStrategy) => Promise<void>;
 }
 
-const LAST_PEER_KEY = 'gf_last_lan_peer';
-
-function loadLastPeer(): { host: string; port: string; pin: string } {
-  if (typeof window === 'undefined') return { host: '', port: '17890', pin: '' };
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const qHost = params.get('syncHost');
-    const qPin = params.get('syncPin');
-    const qPort = params.get('syncPort');
-    if (qHost && qPin) {
-      return { host: qHost, port: qPort || '17890', pin: qPin };
-    }
-    const raw = window.localStorage.getItem(LAST_PEER_KEY);
-    const parsed = raw ? (JSON.parse(raw) as Partial<{ host: string; port: string; pin: string }>) : {};
-    return {
-      host: parsed.host ?? '',
-      port: parsed.port ?? '17890',
-      pin: parsed.pin ?? '',
-    };
-  } catch {
-    return { host: '', port: '17890', pin: '' };
-  }
-}
-
 export function SyncRelayModal({
   open,
+  syncClient,
+  syncState,
   currentHandoff,
   latestCapture,
   activeSession,
   offlineQueue,
   conflicts,
+  buildWorkspaceSnapshot,
   onClose,
-  onReceiveEnvelope,
   onQueueEnvelope,
   onSetOfflineQueue,
   onResolveConflict,
 }: SyncRelayModalProps) {
   const { lang, t } = useI18n();
-  const isDesktop = isTauriRuntime();
-  const lanAdapterRef = useRef<LanDirectAdapter>(new LanDirectAdapter());
-
-  const [hostStatus, setHostStatus] = useState<LanSyncStatus | null>(null);
-  const [hostBusy, setHostBusy] = useState(false);
-
-  const initialPeer = useMemo(() => loadLastPeer(), []);
-  const [peerHost, setPeerHost] = useState(initialPeer.host);
-  const [peerPort, setPeerPort] = useState(initialPeer.port);
-  const [peerPin, setPeerPin] = useState(initialPeer.pin);
-  const [connectedPeer, setConnectedPeer] = useState<SyncDeviceInfo | null>(null);
-  const [connecting, setConnecting] = useState(false);
+  const [tab, setTab] = useState<'host' | 'join'>('host');
+  const [joinCode, setJoinCode] = useState('');
+  const [copied, setCopied] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
+  const [rendered, setRendered] = useState(open);
+  const [isClosing, setIsClosing] = useState(false);
+  const prevOpenRef = useRef(false);
+  const closeTimerRef = useRef<number | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
+
+  const isConnected = syncState.status === 'connected';
+  const localDev = detectLocalDevice(isTauriRuntime());
+
+  const flashStatus = (msg: string) => {
+    setStatusMsg(msg);
+    if (statusTimerRef.current !== null) window.clearTimeout(statusTimerRef.current);
+    statusTimerRef.current = window.setTimeout(() => {
+      statusTimerRef.current = null;
+      setStatusMsg(null);
+    }, 3200);
+  };
+
+  useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (open && !wasOpen) {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setIsClosing(false);
+      setRendered(true);
+      setErrMsg(null);
+      setStatusMsg(null);
+      // Automatically prepare a fresh 6-digit code when opening on Create Code tab while idle
+      if (tab === 'host' && syncClient.getSnapshot().status === 'idle') {
+        void syncClient.startHosting().catch(() => {});
+      }
+    } else if (!open && wasOpen) {
+      setIsClosing(true);
+      // Free signaling socket if closed before any peer connected; keep live connections alive!
+      const st = syncClient.getSnapshot().status;
+      if (st === 'waiting' || st === 'signaling' || st === 'error') {
+        void syncClient.disconnect();
+      }
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        setRendered(false);
+        setIsClosing(false);
+      }, 210);
+    }
+  }, [open, tab, syncClient]);
+
   useEffect(() => {
     if (!open) return;
-    setErrMsg(null);
-    if (isDesktop) {
-      void getDesktopLanSyncStatus().then((st) => {
-        if (st) setHostStatus(st);
-      });
-    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, isDesktop, onClose]);
+  }, [open, onClose]);
 
-  if (!open) return null;
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+      if (statusTimerRef.current !== null) window.clearTimeout(statusTimerRef.current);
+    };
+  }, []);
 
-  const qrPayload =
-    hostStatus?.running
-      ? JSON.stringify({
-          app: 'ge-fera',
-          host: hostStatus.ip,
-          port: hostStatus.port,
-          pin: hostStatus.pin,
-        })
-      : '';
+  if (!rendered) return null;
 
-  const handleToggleHost = async () => {
-    setHostBusy(true);
+  const handleSwitchTab = (next: 'host' | 'join') => {
+    if (next === tab) return;
+    setTab(next);
     setErrMsg(null);
-    try {
-      if (hostStatus?.running) {
-        await stopDesktopLanSync();
-        const st = await getDesktopLanSyncStatus();
-        setHostStatus(st);
-        setStatusMsg(null);
-      } else {
-        const st = await startDesktopLanSync();
-        setHostStatus(st);
-      }
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setHostBusy(false);
+    if (isConnected) return;
+    if (next === 'host') {
+      void syncClient.startHosting().catch(() => {});
+    } else {
+      void syncClient.disconnect();
     }
   };
 
-  const handleConnectPeer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!peerHost.trim() || !peerPin.trim()) return;
-    setConnecting(true);
+  const handleRefreshCode = () => {
     setErrMsg(null);
-    setStatusMsg(null);
+    setCopied(false);
+    void syncClient.startHosting().catch(() => {});
+  };
+
+  const handleCopyCode = async () => {
+    if (!syncState.code) return;
     try {
-      const portNum = Number.parseInt(peerPort, 10) || 17890;
-      const peer = await lanAdapterRef.current.connect({
-        host: peerHost.trim(),
-        port: portNum,
-        pin: peerPin.trim(),
-      });
-      setConnectedPeer(peer);
-      try {
-        window.localStorage.setItem(
-          LAST_PEER_KEY,
-          JSON.stringify({ host: peerHost.trim(), port: String(portNum), pin: peerPin.trim() })
-        );
-      } catch {
-        // ignore
-      }
-      // Auto-flush any offline queued payloads upon reconnect
-      if (offlineQueue.length > 0) {
-        const res = await flushOfflineQueue(offlineQueue, lanAdapterRef.current);
-        onSetOfflineQueue(res.remaining);
-        if (res.sentIds.length > 0) {
-          setStatusMsg(
-            lang === 'en'
-              ? `Connected & flushed ${res.sentIds.length} queued item(s)`
-              : `已连接，并自动续传 ${res.sentIds.length} 条离线队列`
-          );
-        }
-      }
+      await navigator.clipboard.writeText(syncState.code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // ignore clipboard blocked
+    }
+  };
+
+  const handleJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = normalizePairingCode(joinCode);
+    if (!normalized) {
+      setErrMsg(lang === 'en' ? 'Enter a 6-digit code' : '请输入 6 位数字配对码');
+      return;
+    }
+    setErrMsg(null);
+    try {
+      await syncClient.joinWithCode(normalized);
+      setJoinCode('');
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setConnecting(false);
     }
   };
 
   const handleDisconnect = async () => {
-    await lanAdapterRef.current.disconnect();
-    setConnectedPeer(null);
-  };
-
-  const sendOrPublishEnvelope = async (envelope: SyncEnvelope) => {
-    setBusyAction(true);
     setErrMsg(null);
     setStatusMsg(null);
+    await syncClient.disconnect();
+    if (tab === 'host') {
+      void syncClient.startHosting().catch(() => {});
+    }
+  };
+
+  const sendEnvelopeNow = async (envelope: SyncEnvelope, okLabel: string) => {
+    setBusyAction(true);
+    setErrMsg(null);
     try {
-      if (isDesktop && hostStatus?.running && !connectedPeer) {
-        const count = await publishDesktopLanEnvelope(JSON.stringify(envelope));
-        setHostStatus((prev) => (prev ? { ...prev, queuedOutgoing: count } : prev));
-        setStatusMsg(
-          lang === 'en'
-            ? 'Ready for mobile pull'
-            : '已发布接力包，手机端点击「拉取接力」即可续学'
-        );
-        return;
-      }
-      const res = await lanAdapterRef.current.sendEnvelope(envelope);
+      const res = await syncClient.sendEnvelope(envelope);
       if (res.ok) {
-        setStatusMsg(lang === 'en' ? 'Sent directly over LAN' : '已通过局域网直连发送');
+        flashStatus(okLabel);
       } else {
         onQueueEnvelope(envelope);
         setErrMsg(
-          lang === 'en'
-            ? 'Peer offline — saved to offline retry queue'
-            : '对端离线或未连接，已自动存入断网续传队列'
+          lang === 'en' ? 'Saved to offline queue' : '对端未连接，已加入待续传队列'
         );
       }
     } finally {
@@ -227,94 +213,103 @@ export function SyncRelayModal({
     }
   };
 
-  const handlePullFromPeer = async () => {
-    setBusyAction(true);
-    setErrMsg(null);
-    setStatusMsg(null);
-    try {
-      const envelopes = await lanAdapterRef.current.pullEnvelopes();
-      if (envelopes.length === 0) {
-        setStatusMsg(lang === 'en' ? 'No pending relay items' : '暂无新的跨端接力');
-        return;
-      }
-      let lastToast = '';
-      for (const env of envelopes) {
-        lastToast = await onReceiveEnvelope(env);
-      }
-      setStatusMsg(lastToast);
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyAction(false);
+  const handleTwoWaySync = async () => {
+    const env: SyncEnvelope = {
+      id: `env_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'workspace_sync',
+      sourceDevice: localDev.name,
+      createdAt: Date.now(),
+      workspace: buildWorkspaceSnapshot({
+        requestReply: true,
+        includeLargeMedia: syncState.transportMode === 'p2p',
+      }),
+    };
+    await sendEnvelopeNow(env, lang === 'en' ? 'Two-way sync sent' : '已发起双向同步');
+  };
+
+  const handleQuickPush = async (kind: 'handoff_state' | 'capture_push' | 'session_snapshot') => {
+    const base = {
+      id: `env_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      kind,
+      sourceDevice: localDev.name,
+      createdAt: Date.now(),
+    };
+    if (kind === 'handoff_state') {
+      await sendEnvelopeNow(
+        { ...base, handoff: currentHandoff },
+        lang === 'en' ? 'View relayed' : '已接力当前页'
+      );
+      return;
+    }
+    if (kind === 'capture_push' && latestCapture) {
+      await sendEnvelopeNow(
+        { ...base, capture: latestCapture },
+        lang === 'en' ? 'Board note sent' : '已发送最近板书'
+      );
+      return;
+    }
+    if (kind === 'session_snapshot' && activeSession) {
+      await sendEnvelopeNow(
+        {
+          ...base,
+          sessionSnapshot: {
+            id: activeSession.id,
+            courseId: activeSession.courseId,
+            linkedDocumentId: activeSession.linkedDocumentId,
+            linkedCaptureId: activeSession.linkedCaptureId,
+            linkedLocation: activeSession.linkedLocation,
+            title: activeSession.title,
+            mode: activeSession.mode,
+            presetId: activeSession.presetId,
+            brain: activeSession.brain,
+            questions: activeSession.questions,
+            createdAt: activeSession.createdAt,
+            updatedAt: activeSession.updatedAt,
+          },
+        },
+        lang === 'en' ? 'AI Student synced' : '已同步小悟大脑'
+      );
     }
   };
 
   const handleFlushQueue = async () => {
-    if (offlineQueue.length === 0) return;
+    if (offlineQueue.length === 0 || !isConnected) return;
     setBusyAction(true);
     setErrMsg(null);
     try {
-      const res = await flushOfflineQueue(offlineQueue, lanAdapterRef.current);
+      const res = await flushOfflineQueue(offlineQueue, syncClient);
       onSetOfflineQueue(res.remaining);
-      setStatusMsg(
-        res.sentIds.length > 0
-          ? lang === 'en'
-            ? `Flushed ${res.sentIds.length} queued item(s)`
-            : `成功续传 ${res.sentIds.length} 条记录`
-          : lang === 'en'
-            ? 'Still offline — kept in queue'
-            : '对端仍未连接，已保留在队列中'
-      );
+      if (res.sentIds.length > 0) {
+        flashStatus(
+          lang === 'en'
+            ? `Sent ${res.sentIds.length} queued item(s)`
+            : `已续传 ${res.sentIds.length} 条记录`
+        );
+      }
     } finally {
       setBusyAction(false);
     }
   };
 
-  const makeEnvelope = (kind: SyncEnvelope['kind']): SyncEnvelope | null => {
-    const sourceDevice = isDesktop ? hostStatus?.deviceName || 'Windows PC' : 'Android / Mobile';
-    const base = {
-      id: `env_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      kind,
-      sourceDevice,
-      createdAt: Date.now(),
-    };
-    if (kind === 'handoff_state') {
-      return { ...base, handoff: currentHandoff };
-    }
-    if (kind === 'capture_push') {
-      if (!latestCapture) return null;
-      return { ...base, capture: latestCapture };
-    }
-    if (kind === 'session_snapshot') {
-      if (!activeSession) return null;
-      return {
-        ...base,
-        sessionSnapshot: {
-          id: activeSession.id,
-          courseId: activeSession.courseId,
-          title: activeSession.title,
-          presetId: activeSession.presetId,
-          brain: activeSession.brain,
-          questions: activeSession.questions,
-          updatedAt: activeSession.updatedAt,
-        },
-      };
-    }
-    return null;
-  };
+  const visibleError = errMsg || (syncState.status === 'error' ? syncState.error : null);
+  const joinDigitsValid = normalizePairingCode(joinCode) !== null;
 
   return (
     <div
       onClick={onClose}
-      className="animate-ea-fade-in fixed inset-0 z-50 flex items-center justify-center bg-[#1c1917]/35 p-4 backdrop-blur-xs"
+      className={`${isClosing ? 'animate-ea-fade-out' : 'animate-ea-fade-in'} fixed inset-0 z-50 flex items-center justify-center bg-[#1c1917]/35 p-4 backdrop-blur-xs`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-ea-modal flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-[#e7e0d9] bg-[#faf6f2] shadow-2xl"
+        className={`${isClosing ? 'animate-ea-modal-out' : 'animate-ea-modal'} flex max-h-[86vh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-[#e7e0d9] bg-[#faf6f2] shadow-2xl`}
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-[#e7e0d9] bg-white px-5 py-4">
+        {/* Minimal Header */}
+        <div className="flex shrink-0 items-center justify-between border-b border-[#e7e0d9] bg-white px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <Wifi className="h-4 w-4 text-teal-700" />
+            <Wifi
+              className={`h-4 w-4 ${isConnected ? 'text-emerald-600' : 'text-teal-700'}`}
+              strokeWidth={2}
+            />
             <h3 className="text-sm font-semibold text-[#1c1917]">{t.syncTitle}</h3>
           </div>
           <button
@@ -327,16 +322,16 @@ export function SyncRelayModal({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
-          {/* Status / Error banners */}
           {statusMsg && (
             <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900">
               <Check className="h-3.5 w-3.5 shrink-0" />
               <span>{statusMsg}</span>
             </div>
           )}
-          {errMsg && (
+
+          {visibleError && (
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800">
-              {errMsg}
+              {visibleError}
             </div>
           )}
 
@@ -346,20 +341,20 @@ export function SyncRelayModal({
               {conflicts.map((conflict) => (
                 <div
                   key={conflict.id}
-                  className="rounded-2xl border border-amber-300 bg-amber-50/80 p-4 space-y-3"
+                  className="rounded-2xl border border-amber-300 bg-amber-50/80 p-3.5 space-y-2.5"
                 >
                   <div className="flex items-center gap-2 text-xs font-semibold text-amber-950">
-                    <AlertTriangle className="h-4 w-4 text-amber-700" />
-                    <span>
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                    <span className="truncate">
                       {t.syncConflictTitle} · {conflict.title}
                     </span>
                   </div>
-                  <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div className="grid gap-2 sm:grid-cols-2">
                     <div className="rounded-xl border border-[#e7e0d9] bg-white p-2.5">
                       <div className="mb-1 text-[10.5px] font-semibold text-[#78716c]">
                         {t.syncKeepLocal}
                       </div>
-                      <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] text-[#1c1917]">
+                      <pre className="max-h-24 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] text-[#1c1917]">
                         {conflict.localMarkdown}
                       </pre>
                     </div>
@@ -367,7 +362,7 @@ export function SyncRelayModal({
                       <div className="mb-1 text-[10.5px] font-semibold text-amber-800">
                         {t.syncUseRemote}
                       </div>
-                      <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] text-[#1c1917]">
+                      <pre className="max-h-24 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] text-[#1c1917]">
                         {conflict.remoteMarkdown}
                       </pre>
                     </div>
@@ -383,7 +378,9 @@ export function SyncRelayModal({
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => void onResolveConflict(conflict.id, opt.id as ConflictResolutionStrategy)}
+                        onClick={() =>
+                          void onResolveConflict(conflict.id, opt.id as ConflictResolutionStrategy)
+                        }
                         className={`rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
                           opt.id === 'merge_both'
                             ? 'bg-[#1c1917] text-white hover:bg-[#332e2b]'
@@ -399,164 +396,192 @@ export function SyncRelayModal({
             </div>
           )}
 
-          {/* Windows Desktop Host Card */}
-          {isDesktop && (
-            <div className="rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#1c1917]">
-                  <Laptop className="h-4 w-4 text-[#44403c]" />
-                  <span>{hostStatus?.running ? t.syncHostOnline : hostStatus?.deviceName || 'Windows PC'}</span>
-                </div>
+          {/* Pairing Panel (Disconnected) */}
+          {!isConnected ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 rounded-full bg-[#efe9e2] p-1">
                 <button
                   type="button"
-                  disabled={hostBusy}
-                  onClick={() => void handleToggleHost()}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                    hostStatus?.running
-                      ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                      : 'bg-[#1c1917] text-white hover:bg-[#332e2b]'
+                  onClick={() => handleSwitchTab('host')}
+                  className={`rounded-full py-1.5 text-xs font-medium transition-all cursor-pointer ${
+                    tab === 'host'
+                      ? 'bg-white text-[#1c1917] shadow-xs'
+                      : 'text-[#78716c] hover:text-[#1c1917]'
                   }`}
                 >
-                  {hostBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {hostStatus?.running ? t.syncStopHost : t.syncStartHost}
+                  {t.syncTabHost}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchTab('join')}
+                  className={`rounded-full py-1.5 text-xs font-medium transition-all cursor-pointer ${
+                    tab === 'join'
+                      ? 'bg-white text-[#1c1917] shadow-xs'
+                      : 'text-[#78716c] hover:text-[#1c1917]'
+                  }`}
+                >
+                  {t.syncTabJoin}
                 </button>
               </div>
 
-              {hostStatus?.running && (
-                <div className="flex flex-col items-center gap-4 pt-1 sm:flex-row">
-                  <QrCodeSvg value={qrPayload} size={136} />
-                  <div className="flex-1 space-y-2 text-xs">
-                    <div className="rounded-xl bg-[#faf6f2] px-3 py-2 font-mono text-[#1c1917]">
-                      {hostStatus.ip}:{hostStatus.port}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[#78716c]">PIN</span>
-                      <span className="rounded-lg bg-[#1c1917] px-2.5 py-1 font-mono text-sm font-bold tracking-widest text-white">
-                        {hostStatus.pin}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Client Pair / Connect Card (Android / Web / Secondary PC) */}
-          {!isDesktop && (
-            <div className="rounded-2xl border border-[#e7e0d9] bg-white p-4 copilot-card-shadow space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#1c1917]">
-                  <Smartphone className="h-4 w-4 text-[#44403c]" />
-                  <span>{connectedPeer ? connectedPeer.name : t.syncPairBtn}</span>
-                </div>
-                {connectedPeer && (
+              {tab === 'host' ? (
+                <div className="flex flex-col items-center rounded-2xl border border-[#e7e0d9] bg-white px-5 py-7 copilot-card-shadow">
                   <button
                     type="button"
-                    onClick={() => void handleDisconnect()}
-                    className="inline-flex items-center gap-1 rounded-full border border-[#e7e0d9] px-2.5 py-1 text-[11px] text-[#57534e] hover:border-rose-400 hover:text-rose-700 cursor-pointer"
+                    disabled={!syncState.code}
+                    onClick={() => void handleCopyCode()}
+                    className="group flex items-center gap-2 rounded-2xl px-4 py-2 transition-colors hover:bg-[#faf6f2] cursor-pointer disabled:cursor-default"
                   >
-                    <Unplug className="h-3 w-3" />
-                    {t.syncDisconnectBtn}
+                    <span className="font-mono text-4xl font-bold tracking-[0.18em] text-[#1c1917]">
+                      {syncState.code ? formatPairingCode(syncState.code) : '--- ---'}
+                    </span>
                   </button>
-                )}
-              </div>
 
-              {!connectedPeer && (
-                <form onSubmit={(e) => void handleConnectPeer(e)} className="space-y-2.5">
-                  <div className="grid grid-cols-3 gap-2">
-                    <input
-                      type="text"
-                      required
-                      value={peerHost}
-                      onChange={(e) => setPeerHost(e.target.value)}
-                      placeholder={t.syncHostIpPlaceholder}
-                      className="col-span-2 rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-2 font-mono text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={peerPort}
-                      onChange={(e) => setPeerPort(e.target.value)}
-                      placeholder="17890"
-                      className="rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-2 font-mono text-xs text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      required
-                      maxLength={6}
-                      value={peerPin}
-                      onChange={(e) => setPeerPin(e.target.value)}
-                      placeholder={t.syncPinPlaceholder}
-                      className="flex-1 rounded-xl border border-[#e7e0d9] bg-[#faf6f2] px-3 py-2 font-mono text-xs tracking-widest text-[#1c1917] focus:border-[#1c1917] focus:bg-white focus:outline-none"
-                    />
+                  <div className="mt-4 flex items-center gap-2">
                     <button
-                      type="submit"
-                      disabled={connecting}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1c1917] px-4 py-2 text-xs font-medium text-white hover:bg-[#332e2b] disabled:opacity-50 cursor-pointer"
+                      type="button"
+                      disabled={!syncState.code}
+                      onClick={() => void handleCopyCode()}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-[#faf6f2] px-3 py-1.5 text-xs text-[#44403c] hover:border-[#1c1917] hover:text-[#1c1917] disabled:opacity-45 cursor-pointer"
                     >
-                      {connecting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      {t.syncPairBtn}
+                      {copied ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      {copied
+                        ? lang === 'en'
+                          ? 'Copied'
+                          : '已复制'
+                        : lang === 'en'
+                          ? 'Copy'
+                          : '复制'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncState.status === 'signaling' || syncState.status === 'connecting'}
+                      onClick={handleRefreshCode}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#e7e0d9] bg-[#faf6f2] px-3 py-1.5 text-xs text-[#44403c] hover:border-[#1c1917] hover:text-[#1c1917] disabled:opacity-45 cursor-pointer"
+                    >
+                      <RotateCw
+                        className={`h-3.5 w-3.5 ${syncState.status === 'signaling' ? 'animate-spin' : ''}`}
+                      />
+                      {lang === 'en' ? 'Refresh' : '换一个'}
                     </button>
                   </div>
+
+                  <div className="mt-5 flex items-center gap-2 text-xs text-[#78716c]">
+                    {syncState.status === 'signaling' || syncState.status === 'connecting' ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-700" />
+                        <span>
+                          {syncState.status === 'connecting' ? t.syncConnecting : t.syncSignaling}
+                        </span>
+                      </>
+                    ) : syncState.status === 'waiting' ? (
+                      <>
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-teal-600" />
+                        <span>{t.syncWaitingPeer}</span>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <form
+                  onSubmit={(e) => void handleJoinSubmit(e)}
+                  className="flex flex-col items-center gap-4 rounded-2xl border border-[#e7e0d9] bg-white px-5 py-7 copilot-card-shadow"
+                >
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    maxLength={7}
+                    value={joinCode}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                      setJoinCode(formatPairingCode(digits));
+                    }}
+                    placeholder={t.syncCodePlaceholder}
+                    className="w-full max-w-[240px] rounded-2xl border border-[#e7e0d9] bg-[#faf6f2] px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.22em] text-[#1c1917] placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-[#a8a29e] focus:border-[#1c1917] focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!joinDigitsValid || syncState.status === 'connecting'}
+                    className="inline-flex w-full max-w-[240px] items-center justify-center gap-2 rounded-full bg-[#1c1917] px-5 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#332e2b] disabled:opacity-45 cursor-pointer"
+                  >
+                    {syncState.status === 'connecting' && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    {syncState.status === 'connecting' ? t.syncConnecting : t.syncPairBtn}
+                  </button>
                 </form>
               )}
             </div>
-          )}
+          ) : (
+            /* Connected Actions Panel */
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#e7e0d9] bg-white px-4 py-3 copilot-card-shadow">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" />
+                  <span className="truncate text-sm font-semibold text-[#1c1917]">
+                    {syncState.peer?.name || 'Peer'}
+                  </span>
+                  <span className="shrink-0 rounded-full bg-[#f3eeea] px-2 py-0.5 text-[10.5px] font-medium text-[#57534e]">
+                    {syncState.transportMode === 'p2p' ? t.syncModeP2P : t.syncModeRelay}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleDisconnect()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e7e0d9] px-2.5 py-1 text-[11px] text-[#57534e] hover:border-rose-400 hover:text-rose-700 cursor-pointer"
+                >
+                  <Unplug className="h-3 w-3" />
+                  {t.syncDisconnectBtn}
+                </button>
+              </div>
 
-          {/* 3 Relay Scenarios Action Bar */}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={() => {
-                const env = makeEnvelope('handoff_state');
-                if (env) void sendOrPublishEnvelope(env);
-              }}
-              className="flex items-center justify-center gap-1.5 rounded-2xl border border-[#e7e0d9] bg-white px-3 py-3 text-xs font-medium text-[#1c1917] copilot-card-shadow hover:border-[#1c1917] disabled:opacity-45 transition-colors cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5 text-teal-700" />
-              {t.syncPushHandoff}
-            </button>
-
-            <button
-              type="button"
-              disabled={busyAction || !latestCapture}
-              onClick={() => {
-                const env = makeEnvelope('capture_push');
-                if (env) void sendOrPublishEnvelope(env);
-              }}
-              className="flex items-center justify-center gap-1.5 rounded-2xl border border-[#e7e0d9] bg-white px-3 py-3 text-xs font-medium text-[#1c1917] copilot-card-shadow hover:border-[#1c1917] disabled:opacity-45 transition-colors cursor-pointer"
-            >
-              <Camera className="h-3.5 w-3.5 text-sky-700" />
-              {t.syncPushBoard}
-            </button>
-
-            <button
-              type="button"
-              disabled={busyAction || !activeSession}
-              onClick={() => {
-                const env = makeEnvelope('session_snapshot');
-                if (env) void sendOrPublishEnvelope(env);
-              }}
-              className="flex items-center justify-center gap-1.5 rounded-2xl border border-[#e7e0d9] bg-white px-3 py-3 text-xs font-medium text-[#1c1917] copilot-card-shadow hover:border-[#1c1917] disabled:opacity-45 transition-colors cursor-pointer"
-            >
-              <Brain className="h-3.5 w-3.5 text-amber-700" />
-              {t.syncPushBrain}
-            </button>
-
-            {connectedPeer && (
               <button
                 type="button"
                 disabled={busyAction}
-                onClick={() => void handlePullFromPeer()}
-                className="col-span-2 sm:col-span-3 flex items-center justify-center gap-1.5 rounded-2xl bg-[#1c1917] px-4 py-2.5 text-xs font-medium text-white hover:bg-[#332e2b] disabled:opacity-45 cursor-pointer"
+                onClick={() => void handleTwoWaySync()}
+                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1c1917] px-4 py-3.5 text-xs font-medium text-white transition-colors hover:bg-[#332e2b] disabled:opacity-45 cursor-pointer"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${busyAction ? 'animate-spin' : ''}`} />
-                {t.syncPullNow}
+                <RefreshCw className={`h-4 w-4 ${busyAction ? 'animate-spin' : ''}`} />
+                {t.syncAllNow}
               </button>
-            )}
-          </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => void handleQuickPush('handoff_state')}
+                  className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#e7e0d9] bg-white px-2 py-3 text-[11.5px] font-medium text-[#1c1917] copilot-card-shadow hover:border-[#1c1917] disabled:opacity-45 transition-colors cursor-pointer"
+                >
+                  <Send className="h-3.5 w-3.5 text-teal-700" />
+                  <span>{t.syncPushHandoff}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction || !latestCapture}
+                  onClick={() => void handleQuickPush('capture_push')}
+                  className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#e7e0d9] bg-white px-2 py-3 text-[11.5px] font-medium text-[#1c1917] copilot-card-shadow hover:border-[#1c1917] disabled:opacity-45 transition-colors cursor-pointer"
+                >
+                  <Camera className="h-3.5 w-3.5 text-sky-700" />
+                  <span>{t.syncPushBoard}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction || !activeSession}
+                  onClick={() => void handleQuickPush('session_snapshot')}
+                  className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#e7e0d9] bg-white px-2 py-3 text-[11.5px] font-medium text-[#1c1917] copilot-card-shadow hover:border-[#1c1917] disabled:opacity-45 transition-colors cursor-pointer"
+                >
+                  <Brain className="h-3.5 w-3.5 text-amber-700" />
+                  <span>{t.syncPushBrain}</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Offline Retry Queue Strip */}
           {offlineQueue.length > 0 && (
@@ -564,7 +589,7 @@ export function SyncRelayModal({
               <span>{t.syncOfflineQueue(offlineQueue.length)}</span>
               <button
                 type="button"
-                disabled={busyAction || !connectedPeer}
+                disabled={busyAction || !isConnected}
                 onClick={() => void handleFlushQueue()}
                 className="rounded-full bg-[#1c1917] px-3 py-1 text-[11px] font-medium text-white hover:bg-[#332e2b] disabled:opacity-45 cursor-pointer"
               >

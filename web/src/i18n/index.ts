@@ -335,17 +335,20 @@ export interface Translations {
   mobileHubSketchTile: string;
   settingsPrivacyLabel: string;
   syncTitle: string;
-  syncStartHost: string;
-  syncStopHost: string;
-  syncHostOnline: string;
+  syncTabHost: string;
+  syncTabJoin: string;
+  syncWaitingPeer: string;
+  syncSignaling: string;
+  syncConnecting: string;
+  syncCodePlaceholder: string;
   syncPairBtn: string;
   syncDisconnectBtn: string;
-  syncHostIpPlaceholder: string;
-  syncPinPlaceholder: string;
+  syncModeP2P: string;
+  syncModeRelay: string;
+  syncAllNow: string;
   syncPushHandoff: string;
   syncPushBrain: string;
   syncPushBoard: string;
-  syncPullNow: string;
   syncOfflineQueue: (n: number) => string;
   syncFlushQueue: string;
   syncConflictTitle: string;
@@ -707,21 +710,24 @@ const zh: Translations = {
   mobileHubStudioTile: '成果导出',
   mobileHubSketchTile: '草稿板',
   settingsPrivacyLabel: '端侧隐私脱敏',
-  syncTitle: '跨端协同',
-  syncStartHost: '开启本机协同',
-  syncStopHost: '停止协同',
-  syncHostOnline: '局域网直连已开启',
-  syncPairBtn: '配对连接',
-  syncDisconnectBtn: '断开连接',
-  syncHostIpPlaceholder: '电脑局域网 IP（如 192.168.1.5）',
-  syncPinPlaceholder: '4 位配对码',
-  syncPushHandoff: '接力当前进度',
-  syncPushBrain: '互传小悟大脑',
-  syncPushBoard: '推送最近板书',
-  syncPullNow: '拉取接力',
+  syncTitle: '跨端直连',
+  syncTabHost: '生成配对码',
+  syncTabJoin: '输入配对码',
+  syncWaitingPeer: '等待另一端输入配对码',
+  syncSignaling: '准备中…',
+  syncConnecting: '连接中…',
+  syncCodePlaceholder: '输入 6 位配对码',
+  syncPairBtn: '连接',
+  syncDisconnectBtn: '断开',
+  syncModeP2P: 'P2P 直连',
+  syncModeRelay: '加密中继',
+  syncAllNow: '一键双向同步',
+  syncPushHandoff: '接力当前页',
+  syncPushBrain: '传小悟',
+  syncPushBoard: '发板书',
   syncOfflineQueue: (n) => `${n} 条待续传`,
   syncFlushQueue: '立即续传',
-  syncConflictTitle: '检测到双端修改冲突',
+  syncConflictTitle: '双端冲突',
   syncKeepLocal: '保留本机',
   syncUseRemote: '采用远端',
   syncMergeBoth: '合并两者',
@@ -1080,21 +1086,24 @@ const en: Translations = {
   mobileHubStudioTile: 'Studio',
   mobileHubSketchTile: 'Sketch',
   settingsPrivacyLabel: 'On-device PII Redaction',
-  syncTitle: 'Device Relay',
-  syncStartHost: 'Start Host',
-  syncStopHost: 'Stop Host',
-  syncHostOnline: 'LAN Relay Active',
+  syncTitle: 'Direct Sync',
+  syncTabHost: 'Create Code',
+  syncTabJoin: 'Enter Code',
+  syncWaitingPeer: 'Waiting for peer',
+  syncSignaling: 'Preparing…',
+  syncConnecting: 'Connecting…',
+  syncCodePlaceholder: '6-digit code',
   syncPairBtn: 'Connect',
   syncDisconnectBtn: 'Disconnect',
-  syncHostIpPlaceholder: 'PC LAN IP (e.g. 192.168.1.5)',
-  syncPinPlaceholder: '4-digit PIN',
-  syncPushHandoff: 'Relay Progress',
-  syncPushBrain: 'Share AI Brain',
-  syncPushBoard: 'Push Board Note',
-  syncPullNow: 'Pull Relay',
+  syncModeP2P: 'P2P Direct',
+  syncModeRelay: 'E2EE Relay',
+  syncAllNow: 'Sync Both Ways',
+  syncPushHandoff: 'Relay View',
+  syncPushBrain: 'Send Brain',
+  syncPushBoard: 'Send Board',
   syncOfflineQueue: (n) => `${n} queued`,
-  syncFlushQueue: 'Retry Queue',
-  syncConflictTitle: 'Sync Conflict Detected',
+  syncFlushQueue: 'Retry',
+  syncConflictTitle: 'Sync Conflict',
   syncKeepLocal: 'Keep Local',
   syncUseRemote: 'Use Remote',
   syncMergeBoth: 'Merge Both',

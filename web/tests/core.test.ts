@@ -7,8 +7,9 @@ import {
   BrainExtractionPatchSchema,
   CaptureEngine,
   DemoSimulatorClient,
-  LanDirectAdapter,
+  FrameReassembler,
   OpenAICompatibleClient,
+  P2PCodeSyncClient,
   StudyAssistEngine,
   StudyRouterEngine,
   appendMessage,
@@ -21,13 +22,25 @@ import {
   computeDocumentCoverage,
   createEmptyBrain,
   createReviewCard,
+  decodeMqttPackets,
+  decryptJson,
+  deriveEcdhSessionKey,
+  deriveRoomCrypto,
   detectCaptureConflict,
+  encodeConnectPacket,
+  encodePublishPacket,
+  encodeSubscribePacket,
+  encryptJson,
   enqueueSyncEnvelope,
   extractJsonObject,
   extractStreamingJsonStringField,
   findCrossCourseConnections,
   flushOfflineQueue,
+  formatPairingCode,
+  generateEcdhKeyPair,
   getMessageText,
+  mergeWorkspaceSnapshot,
+  normalizePairingCode,
   parseDocxArrayBuffer,
   redactSensitiveText,
   resolveCaptureConflict,
@@ -36,6 +49,7 @@ import {
   scheduleNextReview,
   searchKnowledgeBase,
   serializeBrainForExam,
+  splitIntoChunkFrames,
   traceRuleOrigins,
   verifyExamGroundedness,
   type ChatMessage,
@@ -44,6 +58,7 @@ import {
   type ReferenceDocument,
   type StudyCapture,
   type SyncEnvelope,
+  type WorkspaceSyncPayload,
 } from '../src/core/index.js';
 import { buildStarterCourseBundles } from '../src/presets/courses.js';
 
@@ -1206,7 +1221,168 @@ describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist
     expect(outgoingPayload).toContain('[PHONE_1]');
   });
 
-  it('handles LAN Direct sync, offline retry queue, and side-by-side conflict merge', async () => {
+  it('encodes/decodes MQTT packets, verifies E2EE P2P handshake & transfer, and merges workspace conflicts', async () => {
+    // 1. MQTT 3.1.1 wire codec + fragmented buffer reassembly
+    const pub1 = encodePublishPacket('gf1/abc/s', 'hello');
+    const pub2 = encodePublishPacket('gf1/abc/d', 'world-payload');
+    const combined = new Uint8Array(pub1.length + pub2.length);
+    combined.set(pub1, 0);
+    combined.set(pub2, pub1.length);
+
+    const splitAt = pub1.length + 3;
+    const firstPass = decodeMqttPackets(combined.subarray(0, splitAt));
+    expect(firstPass.packets).toHaveLength(1);
+    expect(firstPass.packets[0]).toMatchObject({ type: 'publish', topic: 'gf1/abc/s' });
+    expect(firstPass.remaining.length).toBe(3);
+
+    const rest = new Uint8Array(firstPass.remaining.length + (combined.length - splitAt));
+    rest.set(firstPass.remaining, 0);
+    rest.set(combined.subarray(splitAt), firstPass.remaining.length);
+    const secondPass = decodeMqttPackets(rest);
+    expect(secondPass.packets).toHaveLength(1);
+    expect(
+      secondPass.packets[0].type === 'publish' &&
+        new TextDecoder().decode(secondPass.packets[0].payload)
+    ).toBe('world-payload');
+    expect(encodeConnectPacket('gf_test1')[0]).toBe(0x10);
+    expect(encodeSubscribePacket(1, 'gf1/x/s')[0]).toBe(0x82);
+
+    // 2. Pairing code normalization + AES-256-GCM room crypto + ECDH forward-secret session key
+    expect(normalizePairingCode('482 916')).toBe('482916');
+    expect(normalizePairingCode('12345')).toBeNull();
+    expect(formatPairingCode('482916')).toBe('482 916');
+
+    const roomA = await deriveRoomCrypto('482916');
+    const roomB = await deriveRoomCrypto('482 916');
+    const wrongRoom = await deriveRoomCrypto('999999');
+    expect(roomA.topicSignal).toBe(roomB.topicSignal);
+    expect(roomA.topicSignal).not.toContain('482916');
+
+    const sealed = await encryptJson(roomA.roomKey, { ok: true, msg: 'secret-note' });
+    expect(await decryptJson<{ ok: boolean; msg: string }>(roomB.roomKey, sealed)).toEqual({
+      ok: true,
+      msg: 'secret-note',
+    });
+    expect(await decryptJson(wrongRoom.roomKey, sealed)).toBeNull();
+
+    const pairA = await generateEcdhKeyPair();
+    const pairB = await generateEcdhKeyPair();
+    const keyAB = await deriveEcdhSessionKey(pairA.privateKey, pairB.publicJwk);
+    const keyBA = await deriveEcdhSessionKey(pairB.privateKey, pairA.publicJwk);
+    const ecdhCipher = await encryptJson(keyAB, { note: 'forward-secret' });
+    expect(await decryptJson<{ note: string }>(keyBA, ecdhCipher)).toEqual({
+      note: 'forward-secret',
+    });
+
+    // 3. Out-of-order chunk framing & reassembly
+    const bigPayload = 'A'.repeat(25_000) + 'END';
+    const frames = splitIntoChunkFrames(bigPayload, 10_000);
+    expect(frames.length).toBe(3);
+    const reassembler = new FrameReassembler();
+    expect(reassembler.push(frames[2])).toBeNull();
+    expect(reassembler.push(frames[0])).toBeNull();
+    expect(reassembler.push(frames[1])).toBe(bigPayload);
+
+    // 4. End-to-end two-peer P2PCodeSyncClient test over an in-memory mock MQTT broker
+    const subs = new Map<string, Set<MockBrokerSocket>>();
+    class MockBrokerSocket {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSING = 2;
+      static readonly CLOSED = 3;
+      readyState = MockBrokerSocket.CONNECTING;
+      binaryType = 'arraybuffer';
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: ArrayBuffer }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private readonly joinedTopics = new Set<string>();
+
+      constructor(_url: string, _proto?: string) {
+        queueMicrotask(() => {
+          if (this.readyState !== MockBrokerSocket.CONNECTING) return;
+          this.readyState = MockBrokerSocket.OPEN;
+          this.onopen?.();
+        });
+      }
+
+      send(raw: Uint8Array) {
+        const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+        const type = (bytes[0] >> 4) & 0x0f;
+        if (type === 1) {
+          // CONNECT -> reply CONNACK (accepted)
+          this.deliver(new Uint8Array([0x20, 0x02, 0x00, 0x00]));
+        } else if (type === 8) {
+          // SUBSCRIBE -> parse packetId + topic, reply SUBACK
+          const pid = (bytes[2] << 8) | bytes[3];
+          const tlen = (bytes[4] << 8) | bytes[5];
+          const topic = new TextDecoder().decode(bytes.subarray(6, 6 + tlen));
+          let set = subs.get(topic);
+          if (!set) {
+            set = new Set();
+            subs.set(topic, set);
+          }
+          set.add(this);
+          this.joinedTopics.add(topic);
+          this.deliver(new Uint8Array([0x90, 0x03, (pid >> 8) & 0xff, pid & 0xff, 0x00]));
+        } else if (type === 3) {
+          // PUBLISH -> broadcast to all subscribers on topic
+          const { packets } = decodeMqttPackets(bytes);
+          for (const p of packets) {
+            if (p.type !== 'publish') continue;
+            const out = encodePublishPacket(p.topic, p.payload);
+            for (const client of subs.get(p.topic) ?? []) {
+              client.deliver(out);
+            }
+          }
+        }
+      }
+
+      deliver(pkt: Uint8Array) {
+        const copy = pkt.slice().buffer;
+        queueMicrotask(() => {
+          if (this.readyState === MockBrokerSocket.OPEN) {
+            this.onmessage?.({ data: copy });
+          }
+        });
+      }
+
+      close() {
+        if (this.readyState === MockBrokerSocket.CLOSED) return;
+        this.readyState = MockBrokerSocket.CLOSED;
+        for (const topic of this.joinedTopics) {
+          subs.get(topic)?.delete(this);
+        }
+        this.joinedTopics.clear();
+        queueMicrotask(() => this.onclose?.());
+      }
+    }
+
+    const receivedOnHost: SyncEnvelope[] = [];
+    const host = new P2PCodeSyncClient({
+      deviceName: 'Windows PC',
+      platform: 'windows',
+      brokers: ['wss://mock.local/mqtt'],
+      WebSocketImpl: MockBrokerSocket as unknown as typeof WebSocket,
+      onEnvelope: (env) => receivedOnHost.push(env),
+    });
+    const joiner = new P2PCodeSyncClient({
+      deviceName: 'Android',
+      platform: 'android',
+      brokers: ['wss://mock.local/mqtt'],
+      WebSocketImpl: MockBrokerSocket as unknown as typeof WebSocket,
+    });
+
+    const code = await host.startHosting('482916');
+    expect(code).toBe('482916');
+    expect(host.getSnapshot().status).toBe('waiting');
+
+    const peer = await joiner.joinWithCode('482 916');
+    expect(peer.name).toBe('Windows PC');
+    expect(joiner.getSnapshot().status).toBe('connected');
+    expect(host.getSnapshot().status).toBe('connected');
+
+    // 5. Bidirectional workspace merge + conflict resolution + offline retry queue flush
     const localCap: StudyCapture = {
       id: 'cap_sync_1',
       courseId: 'course_stem_calculus',
@@ -1227,70 +1403,101 @@ describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist
 
     const conflict = detectCaptureConflict(localCap, remoteCap);
     expect(conflict).not.toBeNull();
+    expect(resolveCaptureConflict(localCap, conflict!.remoteCapture, 'keep_local').extractedMarkdown).toBe(
+      localCap.extractedMarkdown
+    );
+    expect(resolveCaptureConflict(localCap, conflict!.remoteCapture, 'use_remote').extractedMarkdown).toBe(
+      remoteCap.extractedMarkdown
+    );
+    const mergedCap = resolveCaptureConflict(localCap, conflict!.remoteCapture, 'merge_both');
+    expect(mergedCap.extractedMarkdown).toContain('本地修订');
+    expect(mergedCap.extractedMarkdown).toContain('拉格朗日余项');
 
-    const keptLocal = resolveCaptureConflict(localCap, conflict!.remoteCapture, 'keep_local');
-    expect(keptLocal.extractedMarkdown).toBe(localCap.extractedMarkdown);
-
-    const usedRemote = resolveCaptureConflict(localCap, conflict!.remoteCapture, 'use_remote');
-    expect(usedRemote.extractedMarkdown).toBe(remoteCap.extractedMarkdown);
-
-    const merged = resolveCaptureConflict(localCap, conflict!.remoteCapture, 'merge_both');
-    expect(merged.extractedMarkdown).toContain('本地修订');
-    expect(merged.extractedMarkdown).toContain('拉格朗日余项');
-
-    // LAN Direct adapter connect + push + pull + offline queue flush
-    const pushedOnServer: SyncEnvelope[] = [];
-    let serverOnline = false;
-    const mockLanFetch: typeof fetch = async (input, init) => {
-      const url = String(input);
-      if (url.endsWith('/api/sync/info')) {
-        return new Response(
-          JSON.stringify({
-            deviceName: 'StudyPC',
-            ip: '192.168.1.5',
-            port: 17890,
-            authOk: true,
-          }),
-          { status: 200 }
-        );
-      }
-      if (url.endsWith('/api/sync/push')) {
-        if (!serverOnline) throw new Error('network down');
-        pushedOnServer.push(JSON.parse(String(init?.body ?? '{}')) as SyncEnvelope);
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
-      }
-      if (url.endsWith('/api/sync/pull')) {
-        return new Response(JSON.stringify({ envelopes: pushedOnServer }), { status: 200 });
-      }
-      return new Response('Not found', { status: 404 });
+    const emptySnap: WorkspaceSyncPayload = {
+      courses: [],
+      documents: [],
+      annotations: [],
+      connections: [],
+      captures: [localCap],
+      sessions: [],
+      reviewCards: [],
+      artifacts: [],
+      homeConversations: [],
+    };
+    const remoteSnap: WorkspaceSyncPayload = {
+      courses: [
+        {
+          id: 'c_new',
+          name: '线性代数',
+          category: 'stem',
+          accentColor: '#0d9488',
+          description: '',
+          createdAt: 1000,
+          updatedAt: 3000,
+        },
+      ],
+      documents: [],
+      annotations: [],
+      connections: [],
+      captures: [remoteCap],
+      sessions: [],
+      reviewCards: [],
+      artifacts: [],
+      homeConversations: [
+        {
+          id: 'conv_remote',
+          title: '特征值分解',
+          messages: [
+            { id: 'm1', role: 'user', content: '什么是相似对角化？', timestamp: 3000 },
+          ],
+          createdAt: 3000,
+          updatedAt: 3000,
+        },
+      ],
     };
 
-    const lan = new LanDirectAdapter(mockLanFetch);
-    const peer = await lan.connect({ host: '192.168.1.5', port: 17890, pin: '4821' });
-    expect(peer.name).toBe('StudyPC');
+    const mergeRes = mergeWorkspaceSnapshot(emptySnap, remoteSnap);
+    expect(mergeRes.courses.some((c) => c.id === 'c_new')).toBe(true);
+    expect(mergeRes.homeConversations.some((c) => c.id === 'conv_remote')).toBe(true);
+    expect(mergeRes.conflicts).toHaveLength(1);
+    expect(mergeRes.addedCount).toBe(2);
 
+    // Send multi-chunk workspace envelope from Joiner -> Host over E2EE channel
     const env: SyncEnvelope = {
-      id: 'env_1',
-      kind: 'capture_push',
+      id: 'env_ws_1',
+      kind: 'workspace_sync',
       sourceDevice: 'Android',
-      createdAt: 3000,
-      capture: remoteCap,
+      createdAt: 4000,
+      workspace: {
+        ...remoteSnap,
+        homeConversations: [
+          {
+            id: 'conv_big',
+            title: '长对话压测',
+            messages: [
+              { id: 'm_big', role: 'assistant', content: 'X'.repeat(16_000), timestamp: 4000 },
+            ],
+            createdAt: 4000,
+            updatedAt: 4000,
+          },
+        ],
+      },
     };
-    const offlineAttempt = await lan.sendEnvelope(env);
-    expect(offlineAttempt.ok).toBe(false);
-    expect(offlineAttempt.queued).toBe(true);
-
-    let queue = enqueueSyncEnvelope([], env);
+    const queue = enqueueSyncEnvelope([], env);
     expect(queue).toHaveLength(1);
-
-    serverOnline = true;
-    const flushed = await flushOfflineQueue(queue, lan);
-    expect(flushed.sentIds).toEqual(['env_1']);
+    const flushed = await flushOfflineQueue(queue, joiner);
+    expect(flushed.sentIds).toEqual(['env_ws_1']);
     expect(flushed.remaining).toHaveLength(0);
 
-    const pulled = await lan.pullEnvelopes();
-    expect(pulled).toHaveLength(1);
-    expect(pulled[0].capture?.id).toBe('cap_sync_1');
+    // Wait briefly for microtask chunk delivery to Host
+    await new Promise((r) => setTimeout(r, 120));
+    expect(receivedOnHost).toHaveLength(1);
+    expect(receivedOnHost[0].id).toBe('env_ws_1');
+    expect(receivedOnHost[0].workspace?.homeConversations[0].messages[0].content.length).toBe(16_000);
+
+    await host.disconnect();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(joiner.getSnapshot().status).toBe('idle');
   });
 
   it('builds traceable Studio artifacts (review guide, mistake log, lab report) with numbered citations', () => {

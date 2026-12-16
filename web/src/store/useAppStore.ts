@@ -15,6 +15,7 @@ import {
   createReviewCard,
   detectCaptureConflict,
   enqueueSyncEnvelope,
+  mergeWorkspaceSnapshot,
   resolveCaptureConflict,
   retrieveRelevantExcerpts,
   scheduleNextReview,
@@ -42,6 +43,7 @@ import {
   type StudyConnection,
   type SyncConflictItem,
   type SyncEnvelope,
+  type WorkspaceSyncPayload,
 } from '@core/index.js';
 import { PRESET_SCENARIOS } from '../presets/index.js';
 import { buildStarterCourseBundles } from '../presets/courses.js';
@@ -139,6 +141,10 @@ interface AppState {
   deleteHomeConversation: (conversationId: string) => Promise<void>;
   clearHomeMessages: () => Promise<void>;
   // Cross-device Sync & Studio
+  buildWorkspaceSnapshot: (options?: {
+    requestReply?: boolean;
+    includeLargeMedia?: boolean;
+  }) => WorkspaceSyncPayload;
   receiveSyncEnvelope: (envelope: SyncEnvelope) => Promise<string>;
   resolveSyncConflict: (conflictId: string, strategy: ConflictResolutionStrategy) => Promise<void>;
   queueSyncEnvelope: (envelope: SyncEnvelope) => void;
@@ -741,8 +747,132 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ syncOfflineQueue: queue });
   },
 
+  buildWorkspaceSnapshot: (options) => {
+    const state = get();
+    const includeLargeMedia = options?.includeLargeMedia ?? true;
+    return {
+      requestReply: options?.requestReply ?? false,
+      courses: state.courses,
+      documents: state.documents,
+      annotations: state.annotations,
+      connections: state.connections,
+      captures: state.captures.map((c) =>
+        !includeLargeMedia && c.mediaDataUrl && c.mediaDataUrl.length > 260_000
+          ? { ...c, mediaDataUrl: undefined }
+          : c
+      ),
+      sessions: state.sessions.map((s) => ({
+        id: s.id,
+        courseId: s.courseId,
+        linkedDocumentId: s.linkedDocumentId,
+        linkedCaptureId: s.linkedCaptureId,
+        linkedLocation: s.linkedLocation,
+        title: s.title,
+        mode: s.mode,
+        presetId: s.presetId,
+        brain: s.brain,
+        questions: s.questions,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+      })),
+      reviewCards: state.reviewCards,
+      artifacts: state.artifacts,
+      homeConversations: state.homeConversations.map((conv) => ({
+        id: conv.id,
+        title: conv.title,
+        messages: conv.messages,
+        pinned: conv.pinned,
+        createdAt: conv.createdAt,
+        updatedAt: conv.updatedAt,
+      })),
+    };
+  },
+
   receiveSyncEnvelope: async (envelope) => {
     const isEn = get().settings.language === 'en';
+    if (envelope.kind === 'workspace_sync' && envelope.workspace) {
+      const localSnap = get().buildWorkspaceSnapshot({ includeLargeMedia: true });
+      const res = mergeWorkspaceSnapshot(localSnap, envelope.workspace);
+
+      // Reconstruct full StudySession objects while preserving local examHistory/lastEmotion
+      const existingSessionMap = new Map(get().sessions.map((s) => [s.id, s]));
+      const toFullSession = (snap: WorkspaceSyncPayload['sessions'][number]): StudySession => {
+        const prev = existingSessionMap.get(snap.id);
+        return {
+          id: snap.id,
+          courseId: snap.courseId,
+          linkedDocumentId: snap.linkedDocumentId,
+          linkedCaptureId: snap.linkedCaptureId,
+          linkedLocation: snap.linkedLocation,
+          title: snap.title,
+          mode: snap.mode ?? prev?.mode,
+          presetId: snap.presetId,
+          brain: snap.brain,
+          questions: snap.questions,
+          examHistory: prev?.examHistory ?? [],
+          lastEmotion: prev?.lastEmotion ?? 'curious',
+          createdAt: snap.createdAt ?? prev?.createdAt ?? snap.updatedAt,
+          updatedAt: snap.updatedAt,
+        };
+      };
+
+      const changedFullSessions = res.changedSessions.map(toFullSession);
+      const mergedFullSessions = res.sessions.map(toFullSession);
+
+      await Promise.all([
+        res.changedCourses.length ? db.courses.bulkPut(res.changedCourses) : Promise.resolve(),
+        res.changedDocuments.length ? db.documents.bulkPut(res.changedDocuments) : Promise.resolve(),
+        res.changedAnnotations.length ? db.annotations.bulkPut(res.changedAnnotations) : Promise.resolve(),
+        res.changedConnections.length ? db.connections.bulkPut(res.changedConnections) : Promise.resolve(),
+        res.changedCaptures.length ? db.captures.bulkPut(res.changedCaptures) : Promise.resolve(),
+        changedFullSessions.length ? db.sessions.bulkPut(changedFullSessions) : Promise.resolve(),
+        res.changedReviewCards.length ? db.reviewCards.bulkPut(res.changedReviewCards) : Promise.resolve(),
+        res.changedArtifacts.length ? db.artifacts.bulkPut(res.changedArtifacts) : Promise.resolve(),
+        res.changedConversations.length
+          ? db.homeConversations.bulkPut(res.changedConversations)
+          : Promise.resolve(),
+      ]);
+
+      set((state) => {
+        const mergedConflicts = [...state.syncConflicts];
+        for (const c of res.conflicts) {
+          const idx = mergedConflicts.findIndex((x) => x.entityId === c.entityId);
+          if (idx >= 0) mergedConflicts[idx] = c;
+          else mergedConflicts.unshift(c);
+        }
+        const activeConv = state.activeHomeConversationId
+          ? res.homeConversations.find((c) => c.id === state.activeHomeConversationId)
+          : null;
+        return {
+          courses: res.courses,
+          documents: res.documents,
+          annotations: res.annotations,
+          connections: res.connections,
+          captures: res.captures,
+          sessions: mergedFullSessions,
+          reviewCards: res.reviewCards,
+          artifacts: res.artifacts,
+          homeConversations: res.homeConversations,
+          homeMessages: activeConv ? activeConv.messages : state.homeMessages,
+          syncConflicts: mergedConflicts,
+        };
+      });
+
+      void broadcastCrossWindowSync();
+
+      if (res.conflicts.length > 0) {
+        return isEn
+          ? `Synced with ${res.conflicts.length} conflict(s)`
+          : `同步完成，${res.conflicts.length} 条板书需合并`;
+      }
+      if (res.addedCount > 0 || res.updatedCount > 0) {
+        return isEn
+          ? `Synced (+${res.addedCount}, ${res.updatedCount} updated)`
+          : `同步完成（+${res.addedCount} 新增，${res.updatedCount} 更新）`;
+      }
+      return isEn ? 'Already up to date' : '双端数据已是最新';
+    }
+
     if (envelope.kind === 'capture_push' && envelope.capture) {
       const incoming = envelope.capture;
       const fallbackCourseId = get().activeCourseId ?? get().courses[0]?.id ?? incoming.courseId;

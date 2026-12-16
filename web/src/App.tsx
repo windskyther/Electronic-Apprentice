@@ -27,7 +27,15 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import { isCardDue, type HandoffStatePayload, type SyncEnvelope } from '@core/index.js';
+import {
+  P2PCodeSyncClient,
+  detectLocalDevice,
+  flushOfflineQueue,
+  isCardDue,
+  type HandoffStatePayload,
+  type P2PSyncSnapshot,
+  type SyncEnvelope,
+} from '@core/index.js';
 import {
   ApprenticeAvatar,
   ApprenticeMark,
@@ -52,7 +60,6 @@ import {
   isTauriRuntime,
   setDesktopAlwaysOnTop,
   subscribeCrossWindowSync,
-  subscribeDesktopLanIncoming,
   subscribeMiniWindowClosed,
   toggleDesktopMiniWindow,
 } from './platform/desktop.js';
@@ -151,6 +158,7 @@ export default function App() {
     renameHomeConversation,
     deleteHomeConversation,
     clearHomeMessages,
+    buildWorkspaceSnapshot,
     receiveSyncEnvelope,
     resolveSyncConflict,
     queueSyncEnvelope,
@@ -228,8 +236,19 @@ export default function App() {
   const suppressDockClickRef = useRef(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [studioModalOpen, setStudioModalOpen] = useState(false);
-  const handledUrlSyncRef = useRef(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
+  const syncClientRef = useRef<P2PCodeSyncClient | null>(null);
+  if (!syncClientRef.current) {
+    const dev = detectLocalDevice(isTauriRuntime());
+    syncClientRef.current = new P2PCodeSyncClient({
+      deviceName: dev.name,
+      platform: dev.platform,
+    });
+  }
+  const [syncState, setSyncState] = useState<P2PSyncSnapshot>(() =>
+    syncClientRef.current!.getSnapshot()
+  );
+  const lastSyncStatusRef = useRef<P2PSyncSnapshot['status']>('idle');
   const [pinned, setPinned] = useState(false);
   const [miniMode, setMiniMode] = useState(false);
   const [displayedView, setDisplayedView] = useState<AppView>(activeView);
@@ -335,36 +354,68 @@ export default function App() {
     const unsubMini = subscribeMiniWindowClosed(() => {
       setMiniMode(false);
     });
-    const unsubLan = subscribeDesktopLanIncoming((rawPayload) => {
-      try {
-        const env = JSON.parse(rawPayload) as SyncEnvelope;
-        if (!env || !env.kind) return;
-        void receiveSyncEnvelope(env).then((msg) => {
-          setImportStatus(msg);
-          setTimeout(() => setImportStatus(null), 3500);
-          if (useAppStore.getState().syncConflicts.length > 0) {
-            setSyncModalOpen(true);
-          }
-        });
-      } catch {
-        // ignore malformed LAN frame
+    const client = syncClientRef.current!;
+    const unsubP2PStatus = client.subscribeStatus((snap) => {
+      const prevStatus = lastSyncStatusRef.current;
+      lastSyncStatusRef.current = snap.status;
+      setSyncState(snap);
+      // Auto-flush offline queue as soon as P2P / encrypted relay connects
+      if (snap.status === 'connected' && prevStatus !== 'connected') {
+        const queued = useAppStore.getState().syncOfflineQueue;
+        if (queued.length > 0) {
+          void flushOfflineQueue(queued, client).then((res) => {
+            useAppStore.getState().setSyncOfflineQueue(res.remaining);
+            if (res.sentIds.length > 0) {
+              const isEn = useAppStore.getState().settings.language === 'en';
+              setImportStatus(
+                isEn
+                  ? `Flushed ${res.sentIds.length} queued item(s)`
+                  : `已续传 ${res.sentIds.length} 条离线记录`
+              );
+              setTimeout(() => setImportStatus(null), 3500);
+            }
+          });
+        }
       }
+    });
+    const unsubP2PEnv = client.subscribeEnvelope((env: SyncEnvelope) => {
+      void receiveSyncEnvelope(env).then((msg) => {
+        setImportStatus(msg);
+        setTimeout(() => setImportStatus(null), 3500);
+        if (useAppStore.getState().syncConflicts.length > 0) {
+          setSyncModalOpen(true);
+        }
+        // Complete two-way sync automatically when peer requests a reply snapshot
+        if (env.kind === 'workspace_sync' && env.workspace?.requestReply) {
+          const snap = client.getSnapshot();
+          const localDev = detectLocalDevice(isTauriRuntime());
+          const replyEnv: SyncEnvelope = {
+            id: `env_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            kind: 'workspace_sync',
+            sourceDevice: localDev.name,
+            createdAt: Date.now(),
+            workspace: buildWorkspaceSnapshot({
+              requestReply: false,
+              includeLargeMedia: snap.transportMode === 'p2p',
+            }),
+          };
+          void client.sendEnvelope(replyEnv);
+        }
+      });
     });
     return () => {
       unsubSync();
       unsubMini();
-      unsubLan();
+      unsubP2PStatus();
+      unsubP2PEnv();
     };
-  }, [syncFromStorage, receiveSyncEnvelope]);
+  }, [syncFromStorage, receiveSyncEnvelope, buildWorkspaceSnapshot]);
 
   useEffect(() => {
-    if (!initialized || handledUrlSyncRef.current) return;
-    handledUrlSyncRef.current = true;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('syncHost') && params.get('syncPin')) {
-      setSyncModalOpen(true);
-    }
-  }, [initialized]);
+    return () => {
+      void syncClientRef.current?.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     const handleWindowResize = () => setViewportWidth(window.innerWidth);
@@ -971,10 +1022,15 @@ export default function App() {
             title={t.syncTitle}
             className="relative flex h-9 w-9 items-center justify-center rounded-xl text-[#6e6760] transition-all duration-200 hover:bg-[#e8e1da] hover:text-[#1c1917] active:scale-95 cursor-pointer"
           >
-            <Wifi className="h-[17px] w-[17px]" strokeWidth={1.75} />
-            {(syncConflicts.length > 0 || syncOfflineQueue.length > 0) && (
+            <Wifi
+              className={`h-[17px] w-[17px] ${syncState.status === 'connected' ? 'text-teal-700' : ''}`}
+              strokeWidth={1.75}
+            />
+            {syncConflicts.length > 0 || syncOfflineQueue.length > 0 ? (
               <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-500" />
-            )}
+            ) : syncState.status === 'connected' ? (
+              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-emerald-500" />
+            ) : null}
           </button>
 
           <div className="my-0.5 h-px w-6 bg-[#ded7cf]" />
@@ -1769,6 +1825,7 @@ export default function App() {
                   sessions={sessions}
                   conversations={homeConversations}
                   isAnalyzingCapture={isAnalyzingCapture}
+                  syncConnected={syncState.status === 'connected'}
                   mobileKeyboardOpen={isMobileViewport && mobileKeyboardOpen}
                   onOpenCourses={() => setActiveView('courses')}
                   onOpenReader={() => setActiveView('reader')}
@@ -2012,18 +2069,15 @@ export default function App() {
 
       <SyncRelayModal
         open={syncModalOpen}
+        syncClient={syncClientRef.current!}
+        syncState={syncState}
         currentHandoff={currentHandoff}
         latestCapture={captures[0] ?? null}
         activeSession={activeSession}
         offlineQueue={syncOfflineQueue}
         conflicts={syncConflicts}
+        buildWorkspaceSnapshot={buildWorkspaceSnapshot}
         onClose={() => setSyncModalOpen(false)}
-        onReceiveEnvelope={async (env) => {
-          const msg = await receiveSyncEnvelope(env);
-          setImportStatus(msg);
-          setTimeout(() => setImportStatus(null), 3500);
-          return msg;
-        }}
         onQueueEnvelope={queueSyncEnvelope}
         onSetOfflineQueue={setSyncOfflineQueue}
         onResolveConflict={resolveSyncConflict}

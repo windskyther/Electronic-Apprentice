@@ -33,6 +33,7 @@ interface MobileHubViewProps {
   sessions: StudySession[];
   conversations: HomeConversation[];
   isAnalyzingCapture?: boolean;
+  syncConnected?: boolean;
   mobileKeyboardOpen?: boolean;
   onOpenCourses: () => void;
   onOpenReader: () => void;
@@ -61,6 +62,7 @@ export function MobileHubView({
   sessions,
   conversations,
   isAnalyzingCapture = false,
+  syncConnected = false,
   mobileKeyboardOpen = false,
   onOpenCourses,
   onOpenReader,
@@ -146,6 +148,7 @@ export function MobileHubView({
       title: t.mobileHubSyncTile,
       icon: Wifi,
       iconColor: 'text-teal-600',
+      connected: syncConnected,
       onClick: onOpenSync,
     },
     {
@@ -186,6 +189,9 @@ export function MobileHubView({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[15px] font-semibold text-[#1c1917]">{tile.title}</span>
+                    {'connected' in tile && tile.connected && (
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                    )}
                   </div>
                   <Icon
                     className={`h-6 w-6 ${tile.iconColor} ${tile.spin ? 'animate-spin' : ''}`}
