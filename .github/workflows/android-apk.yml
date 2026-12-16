@@ -38,20 +38,57 @@ jobs:
       - name: Install mobile Capacitor dependencies
         run: npm --prefix mobile install
 
+      - name: Prepare persistent Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p mobile/signing
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > mobile/signing/debug.keystore
+          fi
+          STORE_PASS="${ANDROID_STORE_PASSWORD:-android}"
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-androiddebugkey}"
+          keytool -list -keystore mobile/signing/debug.keystore -storepass "$STORE_PASS" -alias "$KEY_ALIAS"
+
       - name: Generate Android project & sync assets
         working-directory: mobile
         run: |
           npx cap add android
           npx cap sync android
 
-      - name: Patch AndroidManifest, ge-fēra launcher icons & splash
+      - name: Patch AndroidManifest, icons, splash, versionCode & persistent signing
         run: node mobile/scripts/patch-android.mjs
 
       - name: Build Debug APK
         working-directory: mobile/android
+        env:
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
+
+      - name: Verify APK uses persistent signing certificate
+        env:
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          STORE_PASS="${ANDROID_STORE_PASSWORD:-android}"
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-androiddebugkey}"
+          EXPECTED=$(keytool -list -keystore mobile/signing/debug.keystore -storepass "$STORE_PASS" -alias "$KEY_ALIAS" | grep -oE '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | head -n 1 | tr -d ':' | tr 'A-F' 'a-f')
+          APKSIGNER=$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          echo "Using apksigner: $APKSIGNER"
+          "$APKSIGNER" verify --print-certs mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          ACTUAL=$("$APKSIGNER" verify --print-certs mobile/android/app/build/outputs/apk/debug/app-debug.apk | grep -i 'certificate SHA-256 digest:' | head -n 1 | grep -oE '[0-9a-fA-F]{64}' | tr 'A-F' 'a-f')
+          echo "Expected SHA-256: $EXPECTED"
+          echo "Actual   SHA-256: $ACTUAL"
+          if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "ERROR: APK certificate fingerprint mismatch!"
+            exit 1
+          fi
 
       - name: Upload ge-fēra Android APK
         uses: actions/upload-artifact@v4

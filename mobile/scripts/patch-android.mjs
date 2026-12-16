@@ -4,9 +4,11 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const mobileDir = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(mobileDir, '..');
 const androidDir = path.join(mobileDir, 'android');
 const resDir = path.join(androidDir, 'app', 'src', 'main', 'res');
 const assetsResDir = path.join(mobileDir, 'assets', 'android-res');
+const signingKeystoreSrc = path.join(mobileDir, 'signing', 'debug.keystore');
 
 if (!fs.existsSync(androidDir)) {
   console.error('[patch-android] mobile/android does not exist. Run "npx cap add android" first.');
@@ -98,4 +100,52 @@ if (fs.existsSync(assetsResDir) && fs.existsSync(resDir)) {
   }
 }
 
-console.log('[patch-android] Applied LAN cleartext config, ge-fēra adaptive launcher icons, and splash screens.');
+// 3. Configure deterministic signing keystore + monotonic versionCode for seamless in-place APK upgrades
+const appBuildGradlePath = path.join(androidDir, 'app', 'build.gradle');
+if (fs.existsSync(appBuildGradlePath)) {
+  let gradle = fs.readFileSync(appBuildGradlePath, 'utf-8');
+
+  // Sync versionName from root package.json and bump versionCode monotonically in CI
+  let versionName = '0.4.0';
+  try {
+    const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf-8'));
+    if (typeof rootPkg.version === 'string' && rootPkg.version.trim()) {
+      versionName = rootPkg.version.trim();
+    }
+  } catch {
+    // fallback to default versionName
+  }
+  const runNum = Number.parseInt(process.env.GITHUB_RUN_NUMBER ?? '', 10);
+  const versionCode = Number.isFinite(runNum) && runNum > 0 ? 100 + runNum : 101;
+
+  gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
+  gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${versionName}"`);
+
+  if (fs.existsSync(signingKeystoreSrc)) {
+    const copiedKeystore = path.join(androidDir, 'app', 'gefera-debug.keystore');
+    fs.copyFileSync(signingKeystoreSrc, copiedKeystore);
+
+    if (!gradle.includes('gefera-debug.keystore')) {
+      const signingBlock = [
+        '    signingConfigs {',
+        '        debug {',
+        "            storeFile file('gefera-debug.keystore')",
+        "            storePassword System.getenv('ANDROID_STORE_PASSWORD') ?: 'android'",
+        "            keyAlias System.getenv('ANDROID_KEY_ALIAS') ?: 'androiddebugkey'",
+        "            keyPassword System.getenv('ANDROID_KEY_PASSWORD') ?: 'android'",
+        '        }',
+        '    }',
+        '',
+        '    buildTypes {',
+      ].join('\n');
+      gradle = gradle.replace(/\n\s*buildTypes\s*\{/, `\n${signingBlock}`);
+    }
+  }
+
+  fs.writeFileSync(appBuildGradlePath, gradle, 'utf-8');
+  console.log(
+    `[patch-android] Configured persistent signing keystore & versionCode=${versionCode}, versionName=${versionName}.`
+  );
+}
+
+console.log('[patch-android] Applied LAN cleartext config, ge-fēra adaptive launcher icons, splash screens, and signing.');
