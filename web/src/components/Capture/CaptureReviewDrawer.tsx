@@ -39,6 +39,7 @@ export function CaptureReviewDrawer({
   const [renderedCapture, setRenderedCapture] = useState<StudyCapture | null>(capture);
   const [isClosing, setIsClosing] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
+  const lastLoadedKeyRef = useRef<string | null>(null);
 
   const [title, setTitle] = useState('');
   const [markdown, setMarkdown] = useState('');
@@ -47,7 +48,7 @@ export function CaptureReviewDrawer({
   const [zoomed, setZoomed] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Keep rendered copy alive during slide-out exit animation
+  // Keep rendered copy alive during slide-out exit animation; avoid wiping unsaved edits on focus sync
   useEffect(() => {
     if (capture) {
       if (closeTimerRef.current) {
@@ -56,15 +57,20 @@ export function CaptureReviewDrawer({
       }
       setIsClosing(false);
       setRenderedCapture(capture);
-      setTitle(capture.title);
-      setMarkdown(capture.extractedMarkdown);
-      const fallbackDetails: UncertainSpanItem[] =
-        capture.uncertainDetails && capture.uncertainDetails.length > 0
-          ? capture.uncertainDetails
-          : capture.uncertainSpans.map((snippet) => ({ snippet, reason: '' }));
-      setDetails(fallbackDetails);
-      setZoomed(false);
+      const nextKey = `${capture.id}:${capture.updatedAt}`;
+      if (lastLoadedKeyRef.current !== nextKey) {
+        lastLoadedKeyRef.current = nextKey;
+        setTitle(capture.title);
+        setMarkdown(capture.extractedMarkdown);
+        const fallbackDetails: UncertainSpanItem[] =
+          capture.uncertainDetails && capture.uncertainDetails.length > 0
+            ? capture.uncertainDetails
+            : capture.uncertainSpans.map((snippet) => ({ snippet, reason: '' }));
+        setDetails(fallbackDetails);
+        setZoomed(false);
+      }
     } else if (renderedCapture) {
+      lastLoadedKeyRef.current = null;
       setIsClosing(true);
       closeTimerRef.current = window.setTimeout(() => {
         setRenderedCapture(null);

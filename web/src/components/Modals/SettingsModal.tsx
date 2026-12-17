@@ -47,10 +47,13 @@ export function SettingsModal({
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [rendered, setRendered] = useState(open);
   const [isClosing, setIsClosing] = useState(false);
+  const prevOpenRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (open) {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (open && !wasOpen) {
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
@@ -68,7 +71,7 @@ export function SettingsModal({
       setTtsRate(settings.ttsRate ?? 1.05);
       setPrivacyRedact(settings.privacyRedact ?? true);
       setTestResult(null);
-    } else if (rendered) {
+    } else if (!open && wasOpen) {
       stopSpeaking();
       setIsClosing(true);
       if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
@@ -77,10 +80,10 @@ export function SettingsModal({
         setRendered(false);
         setIsClosing(false);
       }, 210);
-    } else {
+    } else if (!open) {
       stopSpeaking();
     }
-  }, [open, settings, rendered]);
+  }, [open, settings]);
 
   useEffect(() => {
     if (!open) return;

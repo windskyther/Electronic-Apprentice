@@ -650,8 +650,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       ? homeConversations.find((c) => c.id === currentHomeId) ?? null
       : null;
 
+    const currentSettings = get().settings;
+    const settingsUnchanged = JSON.stringify(savedSettings) === JSON.stringify(currentSettings);
+
     set({
-      settings: savedSettings,
+      settings: settingsUnchanged ? currentSettings : savedSettings,
       courses,
       sessions,
       documents: savedDocs,
