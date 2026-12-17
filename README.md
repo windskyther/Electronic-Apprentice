@@ -1,23 +1,42 @@
-# ge-fēra · 同行学伴
+<div align="center">
 
-> **From classroom capture to true mastery** — Local-First, cross-course AI study workspace with the signature **Electronic Apprentice (电子学生)** Protégé-Effect verification engine.  
-> 面向大学生的跨端可溯源 AI 学习工作台：以**课程知识库、公式/双语精读、跨课关联检索与间隔重复复习**为主干，特色为**电子学生**（Web + Windows 桌面端，Local-First 零后端）。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/logo-wordmark-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="./web/public/logo-wordmark.png" />
+  <img src="./web/public/logo-wordmark.png" alt="ge-fēra" width="340" />
+</picture>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-1c1917.svg)](./LICENSE)
-[![Web](https://img.shields.io/badge/Web-React_19_+_Vite_+_TypeScript_+_KaTeX-57534e.svg)](#quick-start)
-[![Desktop](https://img.shields.io/badge/Desktop-Tauri_2_Windows_~3_MB-059669.svg)](#quick-start)
+<br />
+
+**Local-First 跨端 AI 学习工作台 · 内置特色「电子学生」费曼排雷引擎**  
+Web · Windows Desktop · Android
+
+<p>
+  <a href="https://github.com/windskyther/Electronic-Apprentice/releases/latest/download/ge-fera-windows-x64-setup.exe">
+    <img src="https://img.shields.io/badge/Windows_Desktop-下载安装包_(.exe)-1c1917?style=for-the-badge&logo=windows11&logoColor=faf6f2" alt="Download Windows Desktop" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/windskyther/Electronic-Apprentice/releases/latest/download/ge-fera-android.apk">
+    <img src="https://img.shields.io/badge/Android-下载安装包_(.apk)-0f766e?style=for-the-badge&logo=android&logoColor=ffffff" alt="Download Android APK" />
+  </a>
+</p>
+
+<p>
+  <a href="https://github.com/windskyther/Electronic-Apprentice/releases">全部版本 Releases</a>
+  &nbsp;·&nbsp;
+  <a href="./LICENSE">MIT License</a>
+</p>
+
+</div>
 
 ---
 
 ## 核心功能
 
-- **课程空间（主干）**  
-  以课程/项目为单位长期沉淀 PDF / DOCX / Markdown 讲义、公式速记、阅读批注与专业术语本；内置零后端双语 IDF 全库检索，阅读新课程（如 Transformer 论文）时自动关联历史课程（如高数方差缩放）中的相关推导。
-- **沉浸式精读与三档助学**  
-  真实 PDF Canvas 翻页阅读 + 全局 KaTeX 数学公式与代码高亮渲染；支持划词按 **`L1 仅提示思路` / `L2 推导拆解与双语术语` / `L3 交给电子学生反向考我`** 自由选择 AI 介入程度，把思考主动权留在学生手里。
-- **特色：电子学生**  
-- **多端自适应与独立半透明伴学悬浮窗**  
-  桌面侧栏 + 平板双栏 + 手机底部导航全响应适配；纯前端 Local-First；Windows Tauri 2 桌面端原生 HTTP 绕过 CORS，自带独立可拖拽**半透明置顶伴学悬浮窗**。
+- **AI 对话与智能路由**：支持流式输出、联网搜索、多对话管理与文档/图片直传，自动路由至课程、精读或小悟。
+- **课程空间与精读**：沉淀 PDF / DOCX / Markdown 讲义、批注、板书识别与跨课关联；内置 KaTeX 公式渲染、代码高亮与 L1 / L2 / L3 分级助学。
+- **特色 · 电子学生（小悟）**：费曼逆向教学与显式认知图谱，闭卷防泄漏考试并可溯源到你的原话盲区。
+- **跨端协同（6 位码直连）**：免账号、免同网，输入 6 位配对码即可在 Windows 与 Android 间端到端加密双向同步与进度接力。
 
 ---
 
@@ -27,25 +46,29 @@
 npm install
 ```
 
-### Web 浏览器版（`web/`）
+### Web 浏览器端（`web/`）
 
 ```bash
-npm run dev:web       # 启动本地 Web 开发服务
-npm run build:web     # 构建生产静态包（输出至 web/dist）
-npm run typecheck     # 运行 TypeScript 类型检查
-npm test              # 运行核心引擎单元测试
+npm run dev:web       # 启动本地开发服务
+npm run build:web     # 构建生产静态包
+npm run typecheck     # TypeScript 类型检查
+npm test              # 运行核心单元测试
 ```
 
-打开浏览器即可直接使用（左下角设置支持切换 **真实大模型 API** / **本地 Ollama** / **免 Key 演示模式**；环境变量配置可参考根目录 `.env.example`）。
-
-### Windows 桌面版（`desktop/`）
+### Windows 桌面端（`desktop/`）
 
 ```bash
-npm run dev:desktop   # 启动 Tauri 2 桌面端开发预览
-npm run build:desktop # 打包 Windows .exe 与 NSIS 安装包
+npm run dev:desktop   # 启动 Tauri 2 开发预览
+npm run build:desktop # 打包 Windows 安装包
 ```
 
-打包产物位于 `desktop/src-tauri/target/release/`。
+### Android 端（`mobile/`）
+
+```bash
+npm --prefix mobile install
+npm --prefix mobile run android:add
+npm --prefix mobile run android:sync
+```
 
 ---
 
@@ -53,22 +76,19 @@ npm run build:desktop # 打包 Windows .exe 与 NSIS 安装包
 
 ```text
 Electronic-Apprentice/
-├── web/                # Web 浏览器端（React 19 + Vite + TypeScript + React Flow + Dexie）
-│   ├── public/
+├── web/                # Web 核心（React 19 + Vite + TypeScript + React Flow + Dexie）
+│   ├── public/         # ge-fēra Logo 与 PWA 清单
 │   ├── src/
-│   │   ├── core/       # 显式大脑引擎、Grounded CoT 校验器与高兼容 LLM 客户端
-│   │   ├── components/ # 对话区、可拖拽脑图谱、考场诊断、半透明伴学小窗
-│   │   ├── i18n/       # 中英双语界面国际化文案
-│   │   ├── presets/    # 内置示例副本与三档前置知识图谱
-│   │   ├── store/      # Zustand 状态管理 + 本机 IndexedDB + 跨窗口实时同步
-│   │   └── platform/   # Web / Desktop 运行时桥接层
+│   │   ├── core/       # 电子学生大脑、联网检索、6 位码 E2EE 同步、LLM 流式客户端
+│   │   ├── components/ # 对话、课程空间、精读、脑图谱、跨端直连与设置弹窗
+│   │   ├── i18n/       # 中英双语文案
+│   │   ├── presets/    # 内置示例课程与预设模型接口
+│   │   ├── store/      # Zustand + IndexedDB 本地持久化
+│   │   └── platform/   # Web / Desktop / Android 运行时桥接
 │   └── tests/          # 核心引擎单元测试
 ├── desktop/            # Windows 桌面端（Tauri 2 Rust 壳层、原生 HTTP 与独立悬浮窗）
-│   └── src-tauri/
-├── docs/               # 架构设计、项目规划与演示脚本
-├── eval/               # 防知识泄漏与 Grounded CoT 评测用例与脚本
-├── .env.example        # OpenAI 兼容 API / Ollama 环境变量示例
-└── package.json        # 根目录统一依赖与快捷脚本
+├── mobile/             # Android 端（Capacitor 7、自适应图标、固定签名配置）
+└── package.json        # 根目录统一依赖与脚本
 ```
 
 ---

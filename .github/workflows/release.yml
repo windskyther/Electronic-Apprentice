@@ -31,8 +31,6 @@ jobs:
     name: Windows Tauri Desktop Build
     needs: web-check
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    permissions:
-      contents: write
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,13 +43,125 @@ jobs:
         with:
           workspaces: './desktop/src-tauri -> target'
       - run: npm ci
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build Windows NSIS installer
+        run: npm --prefix desktop run build:nsis
+      - name: Stage Windows installer asset
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $exe = Get-ChildItem -Path "desktop\src-tauri\target\release\bundle\nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $exe) { throw "NSIS setup.exe not found" }
+          Copy-Item $exe.FullName "release-assets\ge-fera-windows-x64-setup.exe"
+      - uses: actions/upload-artifact@v4
         with:
-          projectPath: desktop
-          tagName: v__VERSION__
-          releaseName: 'ge-fēra v__VERSION__'
-          releaseBody: 'ge-fēra Windows 桌面安装包（NSIS .exe / .msi），内置课程知识库、KaTeX 公式精读、AI 自动路由与电子学生排雷引擎。'
-          releaseDraft: true
-          prerelease: false
+          name: release-windows
+          path: release-assets/ge-fera-windows-x64-setup.exe
+          if-no-files-found: error
+
+  android-apk:
+    name: Android APK Release Build
+    needs: web-check
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Install web dependencies & build dist
+        run: |
+          npm ci
+          npm run build:web
+      - name: Install mobile Capacitor dependencies
+        run: npm --prefix mobile install
+      - name: Prepare persistent Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p mobile/signing
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > mobile/signing/debug.keystore
+          fi
+          STORE_PASS="${ANDROID_STORE_PASSWORD:-android}"
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-androiddebugkey}"
+          keytool -list -keystore mobile/signing/debug.keystore -storepass "$STORE_PASS" -alias "$KEY_ALIAS"
+      - name: Generate Android project & sync assets
+        working-directory: mobile
+        run: |
+          npx cap add android
+          npx cap sync android
+      - name: Patch AndroidManifest, icons, splash, versionCode & persistent signing
+        run: node mobile/scripts/patch-android.mjs
+      - name: Build & verify signed APK
+        working-directory: mobile/android
+        env:
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          STORE_PASS="${ANDROID_STORE_PASSWORD:-android}"
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-androiddebugkey}"
+          EXPECTED=$(keytool -list -keystore ../signing/debug.keystore -storepass "$STORE_PASS" -alias "$KEY_ALIAS" | grep -oE '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | head -n 1 | tr -d ':' | tr 'A-F' 'a-f')
+          APKSIGNER=$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          ACTUAL=$("$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -i 'certificate SHA-256 digest:' | head -n 1 | grep -oE '[0-9a-fA-F]{64}' | tr 'A-F' 'a-f')
+          if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "ERROR: APK certificate fingerprint mismatch!"
+            exit 1
+          fi
+      - name: Stage Android APK asset
+        run: |
+          mkdir -p release-assets
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk release-assets/ge-fera-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release-assets/ge-fera-android.apk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [windows-desktop, android-apk]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: release-assets
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${VERSION}"
+          fi
+          NOTES="ge-fēra ${TAG} 跨端安装包：Windows 桌面安装程序（.exe）与 Android 安装包（.apk，固定签名支持覆盖升级）。"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/ge-fera-windows-x64-setup.exe release-assets/ge-fera-android.apk --clobber
+            gh release edit "$TAG" --title "ge-fēra ${TAG}" --notes "$NOTES" --draft=false --latest
+          else
+            gh release create "$TAG" \
+              release-assets/ge-fera-windows-x64-setup.exe \
+              release-assets/ge-fera-android.apk \
+              --title "ge-fēra ${TAG}" \
+              --notes "$NOTES" \
+              --latest
+          fi
