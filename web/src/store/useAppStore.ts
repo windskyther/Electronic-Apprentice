@@ -1188,7 +1188,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             searchApiKey: stateSnap.settings.searchApiKey,
             llmBaseUrl: stateSnap.settings.mode === 'live' ? stateSnap.settings.baseUrl : undefined,
             llmApiKey: stateSnap.settings.mode === 'live' ? stateSnap.settings.apiKey : undefined,
-            preferNoCorsRss: isTauriRuntime() || isCapacitorNativeRuntime(),
+            preferNativeHttp: isTauriRuntime() || isCapacitorNativeRuntime(),
             useDevProxy: Boolean(import.meta.env.DEV),
             fetchImpl: getWebSearchFetch(),
             limit: 4,

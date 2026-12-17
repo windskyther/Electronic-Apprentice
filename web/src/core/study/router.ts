@@ -268,7 +268,7 @@ ${sessionList || '（暂无）'}
 
 本地知识库检索命中：
 ${hitBlock}
-${webBlock ? `\n实时联网检索结果（回答时优先结合这些最新信息并保持简洁）：\n${webBlock}\n` : ''}
+${webBlock ? `\n实时联网检索结果（仅采纳与用户问题直接相关且时效匹配的信息，忽略偏题、过时或地区不符的检索噪音；若检索结果不足以确认最新事实请如实说明）：\n${webBlock}\n` : ''}
 ${historyBlock ? `最近对话：\n${historyBlock}\n\n` : ''}本次上传附件：
 ${attachmentBlock}
 

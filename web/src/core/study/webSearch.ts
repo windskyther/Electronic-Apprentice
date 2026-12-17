@@ -1,9 +1,11 @@
 /**
  * Lightweight web search adapter for ge-fēra chat.
+ * - Normalizes conversational queries & expands relative dates ("今年" -> "2026年")
  * - Supports DeepSeek official Search API (`POST https://api.deepseek.com/v1/tools/search`) & built-in `deepseek_web_search` tool
  * - Detects provider-native search endpoints (DeepSeek, Qwen DashScope, Zhipu GLM, OpenRouter, Perplexity)
  * - Supports optional Tavily (`tvly-...`) and Bocha (`sk-...`) API keys
- * - Provides zero-key fallback (Bing CN News RSS via native HTTP / dev proxy, plus CORS-safe OpenAlex & Wikipedia)
+ * - Filters out low-relevance / region-mismatched noise (e.g. Taiwan VPN exit bias when querying Simplified Chinese)
+ * - Uses Mainland Simplified Chinese Wikipedia (`variant=zh-cn`) and gates OpenAlex to academic queries only
  */
 
 export type NativeWebSearchProvider =
@@ -18,7 +20,30 @@ export interface WebSearchResult {
   title: string;
   url: string;
   snippet: string;
+  score?: number;
+  /** Optional publisher homepage URL (e.g. RSS <source url="...">) used for regional noise filtering */
+  sourceUrl?: string;
 }
+
+const TAIWAN_EXPLICIT_RE = /台湾|台灣|台北|臺北|台中|臺中|高雄|台南|桃園|新竹|taiwan|taipei/i;
+const ACADEMIC_QUERY_RE =
+  /论文|文献|期刊|综述|引用|定理|证明|公式|算法|方程|微积分|线代|矩阵|概率|量子|神经网络|模型架构|arxiv|doi|paper|citation|theorem|proof|algorithm|survey|journal|transformer|ieee|acm|springer|nature|science/i;
+
+const TAIWAN_NOISE_HOST_SUFFIXES = [
+  '.tw',
+  'ettoday.net',
+  'udn.com',
+  'chinatimes.com',
+  'setn.com',
+  'storm.mg',
+  'nownews.com',
+  'ptt.cc',
+  'tw.news.yahoo.com',
+  'tw.stock.yahoo.com',
+  'tw.sports.yahoo.com',
+  'tw.entertainment.yahoo.com',
+  'tw.yahoo.com',
+];
 
 export function detectNativeWebSearchProvider(baseUrl: string): NativeWebSearchProvider {
   const lower = baseUrl.trim().toLowerCase();
@@ -88,6 +113,114 @@ export function applyNativeWebSearchParams(
   return false;
 }
 
+/**
+ * Cleans conversational phrasing and resolves relative dates ("今年" -> "2026年")
+ * so search engines receive crisp, high-signal keywords.
+ */
+export function normalizeSearchQuery(raw: string, now = new Date()): string {
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  const day = now.getDate();
+
+  let q = raw
+    .trim()
+    .replace(
+      /^(?:请|麻烦|帮我|帮忙|能不能|可以)?(?:联网|上网)?(?:搜索|搜一下|搜一搜|查一下|查一查|查询|查找|找一下|看一下|了解一下|告诉我|请问)+[：:，,\s]*/i,
+      ''
+    )
+    .replace(/^(?:please\s+)?(?:search(?:\s+for)?|look\s+up|find(?:\s+out)?)\s+/i, '')
+    .replace(/今年/g, `${year}年`)
+    .replace(/去年/g, `${year - 1}年`)
+    .replace(/明年/g, `${year + 1}年`)
+    .replace(/今天|今日/g, `${year}年${month}月${day}日`)
+    .replace(/[？?！!。]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!q) q = raw.trim();
+  return q.slice(0, 128);
+}
+
+export function isTaiwanNoiseHost(urlStr: string): boolean {
+  try {
+    const host = new URL(urlStr).hostname.toLowerCase();
+    return TAIWAN_NOISE_HOST_SUFFIXES.some(
+      (suffix) => host === suffix || host.endsWith(suffix.startsWith('.') ? suffix : `.${suffix}`)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isAcademicSearchQuery(query: string): boolean {
+  return ACADEMIC_QUERY_RE.test(query);
+}
+
+function extractQueryTerms(query: string): string[] {
+  const latin = query.toLowerCase().match(/[a-z0-9]{2,}/g) ?? [];
+  const cjkChunks = query.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
+  const cjkTerms: string[] = [];
+  for (const chunk of cjkChunks) {
+    cjkTerms.push(chunk);
+    if (chunk.length > 2) {
+      for (let i = 0; i <= chunk.length - 2; i += 1) {
+        cjkTerms.push(chunk.slice(i, i + 2));
+      }
+    }
+  }
+  return Array.from(new Set([...latin, ...cjkTerms]));
+}
+
+/**
+ * Deduplicates, scores relevance, and filters out region-mismatched Taiwan noise
+ * (common when browsing via a Taiwan VPN exit node) unless the user asked about Taiwan.
+ */
+export function filterAndRankWebResults(
+  results: WebSearchResult[],
+  query: string,
+  lang: 'zh' | 'en' = 'zh',
+  limit = 5
+): WebSearchResult[] {
+  const wantsTaiwan = TAIWAN_EXPLICIT_RE.test(query);
+  const terms = extractQueryTerms(query);
+  const seenUrls = new Set<string>();
+
+  const scored: Array<{ item: WebSearchResult; rank: number; isTwNoise: boolean }> = [];
+
+  for (const item of results) {
+    const normUrl = item.url.trim();
+    if (!normUrl || seenUrls.has(normUrl)) continue;
+    seenUrls.add(normUrl);
+
+    const hay = `${item.title} ${item.snippet}`.toLowerCase();
+    let matchedTerms = 0;
+    for (const term of terms) {
+      if (hay.includes(term)) matchedTerms += 1;
+    }
+    const termRatio = terms.length > 0 ? matchedTerms / Math.min(terms.length, 4) : 0.5;
+    const baseScore = typeof item.score === 'number' ? item.score : 1.0;
+    const isTwNoise =
+      lang === 'zh' &&
+      !wantsTaiwan &&
+      (isTaiwanNoiseHost(normUrl) || (item.sourceUrl ? isTaiwanNoiseHost(item.sourceUrl) : false));
+
+    // Drop completely off-topic results when we have meaningful query terms
+    if (terms.length > 0 && matchedTerms === 0 && baseScore < 1.5) {
+      continue;
+    }
+
+    const rank = baseScore + termRatio * 1.5 - (isTwNoise ? 3.0 : 0);
+    scored.push({ item, rank, isTwNoise });
+  }
+
+  scored.sort((a, b) => b.rank - a.rank);
+
+  // Prefer non-Taiwan results when Simplified Chinese user did not ask about Taiwan
+  const cleanNonTw = scored.filter((s) => !s.isTwNoise);
+  const chosen = cleanNonTw.length > 0 ? cleanNonTw : scored;
+  return chosen.slice(0, limit).map((s) => s.item);
+}
+
 function stripHtmlTags(raw: string): string {
   return raw
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
@@ -101,7 +234,17 @@ function stripHtmlTags(raw: string): string {
     .trim();
 }
 
-export function parseBingRssItems(xml: string, limit = 5): WebSearchResult[] {
+function formatRssDate(raw: string): string {
+  const ts = Date.parse(raw);
+  if (!Number.isFinite(ts)) return '';
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function parseRssItems(xml: string, limit = 8): WebSearchResult[] {
   const items: WebSearchResult[] = [];
   const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
   let match: RegExpExecArray | null;
@@ -110,18 +253,55 @@ export function parseBingRssItems(xml: string, limit = 5): WebSearchResult[] {
     const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
     const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/i);
     const descMatch = block.match(/<description>([\s\S]*?)<\/description>/i);
+    const dateMatch = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+    const sourceMatch = block.match(/<source(?:\s+url="([^"]*)")?[^>]*>([\s\S]*?)<\/source>/i);
+
     const title = titleMatch ? stripHtmlTags(titleMatch[1]) : '';
     const url = linkMatch ? stripHtmlTags(linkMatch[1]) : '';
-    const snippet = descMatch ? stripHtmlTags(descMatch[1]) : '';
+    const rawDesc = descMatch ? stripHtmlTags(descMatch[1]) : '';
+    const dateStr = dateMatch ? formatRssDate(stripHtmlTags(dateMatch[1])) : '';
+    const sourceUrl = sourceMatch?.[1]?.trim() || undefined;
+    const sourceName = sourceMatch?.[2] ? stripHtmlTags(sourceMatch[2]) : '';
+
     if (title && /^https?:\/\//i.test(url)) {
-      items.push({ title, url, snippet: snippet.slice(0, 260) });
+      const meta = [dateStr, sourceName].filter(Boolean).join(' · ');
+      const body = rawDesc && rawDesc !== title ? rawDesc : title;
+      const snippet = (meta ? `[${meta}] ${body}` : body).slice(0, 280);
+      items.push({
+        title,
+        url,
+        snippet,
+        score: 1.6,
+        sourceUrl,
+      });
     }
   }
   return items;
 }
 
+export const parseBingRssItems = parseRssItems;
+
+async function searchGoogleNewsRss(
+  query: string,
+  lang: 'zh' | 'en',
+  fetchImpl: typeof fetch,
+  limit: number,
+  useDevProxy = false
+): Promise<WebSearchResult[]> {
+  const locale =
+    lang === 'en' ? 'hl=en-US&gl=US&ceid=US:en' : 'hl=zh-CN&gl=CN&ceid=CN:zh-Hans';
+  const url = useDevProxy
+    ? `/api/google-news?q=${encodeURIComponent(query)}&${locale}`
+    : `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${locale}`;
+  const res = await fetchImpl(url, { method: 'GET' });
+  if (!res.ok) return [];
+  const xml = await res.text();
+  return parseRssItems(xml, Math.min(limit * 3, 12));
+}
+
 async function searchWithDeepSeek(
   query: string,
+  oriQuestion: string,
   apiKey: string,
   fetchImpl: typeof fetch,
   limit: number
@@ -134,7 +314,8 @@ async function searchWithDeepSeek(
     },
     body: JSON.stringify({
       query: query.slice(0, 128),
-      count: Math.min(Math.max(limit, 1), 10),
+      ori_question: oriQuestion.slice(0, 128),
+      count: Math.min(Math.max(limit * 2, 8), 12),
     }),
   });
   if (!res.ok) return [];
@@ -144,17 +325,26 @@ async function searchWithDeepSeek(
       url?: string;
       summary?: string;
       snippet?: string;
+      rerank_score?: number;
     }>;
   };
   return (data.results ?? [])
-    .filter((r): r is { title: string; url: string; summary?: string; snippet?: string } =>
-      Boolean(r.title && r.url)
+    .filter(
+      (
+        r
+      ): r is {
+        title: string;
+        url: string;
+        summary?: string;
+        snippet?: string;
+        rerank_score?: number;
+      } => Boolean(r.title && r.url && (r.rerank_score === undefined || r.rerank_score >= 0.75))
     )
-    .slice(0, limit)
     .map((r) => ({
       title: r.title.trim(),
       url: r.url.trim(),
       snippet: (r.summary || r.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 320),
+      score: typeof r.rerank_score === 'number' ? r.rerank_score : 1.5,
     }));
 }
 
@@ -170,21 +360,23 @@ async function searchWithTavily(
     body: JSON.stringify({
       api_key: apiKey,
       query,
-      max_results: limit,
+      max_results: Math.min(limit * 2, 10),
       search_depth: 'basic',
     }),
   });
   if (!res.ok) return [];
   const data = (await res.json()) as {
-    results?: Array<{ title?: string; url?: string; content?: string }>;
+    results?: Array<{ title?: string; url?: string; content?: string; score?: number }>;
   };
   return (data.results ?? [])
-    .filter((r): r is { title: string; url: string; content?: string } => Boolean(r.title && r.url))
-    .slice(0, limit)
+    .filter((r): r is { title: string; url: string; content?: string; score?: number } =>
+      Boolean(r.title && r.url)
+    )
     .map((r) => ({
       title: r.title.trim(),
       url: r.url.trim(),
       snippet: (r.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 280),
+      score: typeof r.score === 'number' ? r.score * 2 : 1.5,
     }));
 }
 
@@ -203,7 +395,7 @@ async function searchWithBocha(
     body: JSON.stringify({
       query,
       summary: true,
-      count: limit,
+      count: Math.min(limit * 2, 10),
     }),
   });
   if (!res.ok) return [];
@@ -219,27 +411,12 @@ async function searchWithBocha(
     .filter((p): p is { name: string; url: string; summary?: string; snippet?: string } =>
       Boolean(p.name && p.url)
     )
-    .slice(0, limit)
     .map((p) => ({
       title: p.name.trim(),
       url: p.url.trim(),
       snippet: (p.summary || p.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 280),
+      score: 1.8,
     }));
-}
-
-async function searchBingNewsRss(
-  query: string,
-  fetchImpl: typeof fetch,
-  limit: number,
-  useDevProxy = false
-): Promise<WebSearchResult[]> {
-  const url = useDevProxy
-    ? `/api/bing-news?q=${encodeURIComponent(query)}&format=rss&mkt=zh-CN`
-    : `https://cn.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&mkt=zh-CN`;
-  const res = await fetchImpl(url, { method: 'GET' });
-  if (!res.ok) return [];
-  const xml = await res.text();
-  return parseBingRssItems(xml, limit);
 }
 
 async function searchWikipediaCors(
@@ -249,21 +426,24 @@ async function searchWikipediaCors(
   limit: number
 ): Promise<WebSearchResult[]> {
   const host = lang === 'en' ? 'en.wikipedia.org' : 'zh.wikipedia.org';
+  const variantParams = lang === 'en' ? '' : '&variant=zh-cn&uselang=zh-cn';
   const url = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
     query
-  )}&srlimit=${limit}&format=json&origin=*`;
+  )}&srlimit=${limit}${variantParams}&format=json&origin=*`;
   const res = await fetchImpl(url, { method: 'GET' });
   if (!res.ok) return [];
   const data = (await res.json()) as {
     query?: { search?: Array<{ title?: string; snippet?: string }> };
   };
+  const pathPrefix = lang === 'en' ? '/wiki/' : '/zh-cn/';
   return (data.query?.search ?? [])
     .filter((r): r is { title: string; snippet?: string } => Boolean(r.title))
     .slice(0, limit)
     .map((r) => ({
       title: r.title.trim(),
-      url: `https://${host}/wiki/${encodeURIComponent(r.title.replace(/ /g, '_'))}`,
+      url: `https://${host}${pathPrefix}${encodeURIComponent(r.title.replace(/ /g, '_'))}`,
       snippet: stripHtmlTags(r.snippet ?? '').slice(0, 260),
+      score: 1.0,
     }));
 }
 
@@ -292,6 +472,7 @@ async function searchOpenAlexCors(
       title: w.display_name!.trim(),
       url: (w.doi || w.id)!.trim(),
       snippet: w.publication_year ? `Academic paper (${w.publication_year})` : 'Academic paper',
+      score: 0.9,
     }));
 }
 
@@ -303,9 +484,9 @@ export interface PerformWebSearchOptions {
   /** Current LLM baseUrl + apiKey so DeepSeek official `/v1/tools/search` works out of the box */
   llmBaseUrl?: string;
   llmApiKey?: string;
-  /** True on Tauri desktop or Android Capacitor native HTTP (no CORS) */
-  preferNoCorsRss?: boolean;
-  /** True during Vite dev server where `/api/bing-news` proxies to `cn.bing.com/news/search` */
+  /** True on Windows Tauri or Android Capacitor where native HTTP has no CORS restriction */
+  preferNativeHttp?: boolean;
+  /** True during Vite dev server where `/api/google-news` proxies to Google News RSS */
   useDevProxy?: boolean;
   limit?: number;
   fetchImpl?: typeof fetch;
@@ -318,8 +499,9 @@ export interface PerformWebSearchOptions {
 export async function performWebSearch(
   options: PerformWebSearchOptions
 ): Promise<WebSearchResult[]> {
-  const query = options.query.trim();
-  if (!query) return [];
+  const rawQuery = options.query.trim();
+  if (!rawQuery) return [];
+  const cleanQuery = normalizeSearchQuery(rawQuery);
   const limit = options.limit ?? 5;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const key = options.searchApiKey?.trim() ?? '';
@@ -328,10 +510,11 @@ export async function performWebSearch(
   // 1. Optional dedicated search API key (Tavily `tvly-...` or Bocha `sk-...`)
   if (key) {
     try {
-      const results = key.startsWith('tvly-')
-        ? await searchWithTavily(query, key, fetchImpl, limit)
-        : await searchWithBocha(query, key, fetchImpl, limit);
-      if (results.length > 0) return results;
+      const raw = key.startsWith('tvly-')
+        ? await searchWithTavily(cleanQuery, key, fetchImpl, limit)
+        : await searchWithBocha(cleanQuery, key, fetchImpl, limit);
+      const filtered = filterAndRankWebResults(raw, cleanQuery, lang, limit);
+      if (filtered.length > 0) return filtered;
     } catch {
       // fall through
     }
@@ -344,38 +527,45 @@ export async function performWebSearch(
     options.llmApiKey?.trim()
   ) {
     try {
-      const dsResults = await searchWithDeepSeek(query, options.llmApiKey.trim(), fetchImpl, limit);
-      if (dsResults.length > 0) return dsResults;
-    } catch {
-      // fall through to RSS / native tool
-    }
-  }
-
-  // 3. Bing CN News RSS (works cleanly in mainland China via Tauri/Capacitor native HTTP or Vite dev proxy)
-  if (options.preferNoCorsRss || options.useDevProxy) {
-    try {
-      const bing = await searchBingNewsRss(
-        query,
+      const dsRaw = await searchWithDeepSeek(
+        cleanQuery,
+        rawQuery,
+        options.llmApiKey.trim(),
         fetchImpl,
-        limit,
-        Boolean(options.useDevProxy && !options.preferNoCorsRss)
+        limit
       );
-      if (bing.length > 0) return bing;
+      const filtered = filterAndRankWebResults(dsRaw, cleanQuery, lang, limit);
+      if (filtered.length > 0) return filtered;
     } catch {
       // fall through
     }
   }
 
-  // 4. Universal CORS-safe zero-key fallback (Wikipedia + OpenAlex)
-  const settled = await Promise.allSettled([
-    searchWikipediaCors(query, lang, fetchImpl, Math.min(3, limit)),
-    searchOpenAlexCors(query, fetchImpl, Math.min(2, limit)),
-  ]);
+  // 3. Zero-key fallback: real-time Google News RSS (zh-CN / en-US) + Simplified Chinese Wikipedia + academic-only OpenAlex
+  const fallbackTasks: Array<Promise<WebSearchResult[]>> = [
+    searchWikipediaCors(cleanQuery, lang, fetchImpl, Math.min(4, limit)),
+  ];
+  if (options.preferNativeHttp || options.useDevProxy) {
+    fallbackTasks.unshift(
+      searchGoogleNewsRss(
+        cleanQuery,
+        lang,
+        fetchImpl,
+        limit,
+        Boolean(options.useDevProxy && !options.preferNativeHttp)
+      )
+    );
+  }
+  if (isAcademicSearchQuery(cleanQuery)) {
+    fallbackTasks.push(searchOpenAlexCors(cleanQuery, fetchImpl, Math.min(3, limit)));
+  }
+
+  const settled = await Promise.allSettled(fallbackTasks);
   const combined: WebSearchResult[] = [];
   for (const s of settled) {
     if (s.status === 'fulfilled') {
       combined.push(...s.value);
     }
   }
-  return combined.slice(0, limit);
+  return filterAndRankWebResults(combined, cleanQuery, lang, limit);
 }

@@ -1,6 +1,6 @@
 {
   "name": "ge-fera-mobile",
-  "version": "0.5.0",
+  "version": "0.4.1",
   "private": true,
   "description": "ge-fēra Android Capacitor shell with zero-cloud LAN direct sync",
   "scripts": {

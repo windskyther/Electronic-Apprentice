@@ -29,10 +29,10 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      '/api/bing-news': {
-        target: 'https://cn.bing.com',
+      '/api/google-news': {
+        target: 'https://news.google.com',
         changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/api\/bing-news/, '/news/search'),
+        rewrite: (p) => p.replace(/^\/api\/google-news/, '/rss/search'),
       },
     },
     fs: {

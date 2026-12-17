@@ -36,13 +36,16 @@ import {
   enqueueSyncEnvelope,
   extractJsonObject,
   extractStreamingJsonStringField,
+  filterAndRankWebResults,
   findCrossCourseConnections,
   flushOfflineQueue,
   formatPairingCode,
   generateEcdhKeyPair,
   getMessageText,
+  isAcademicSearchQuery,
   mergeWorkspaceSnapshot,
   normalizePairingCode,
+  normalizeSearchQuery,
   parseBingRssItems,
   parseDocxArrayBuffer,
   performWebSearch,
@@ -1597,21 +1600,75 @@ describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist
     expect(applyNativeWebSearchParams('https://openrouter.ai/api/v1', orBody)).toBe(true);
     expect(orBody.model).toBe('deepseek/deepseek-chat:online');
 
-    // Verify DeepSeek official standalone Search API reuses DeepSeek API key
+    // Verify query normalization, academic gating, and Taiwan regional noise filtering
+    expect(
+      normalizeSearchQuery('帮我搜一下今年TGA游戏获奖名单？', new Date(2026, 11, 17))
+    ).toBe('2026年TGA游戏获奖名单');
+    expect(isAcademicSearchQuery('TGA游戏获奖')).toBe(false);
+    expect(isAcademicSearchQuery('Transformer 论文综述')).toBe(true);
+
+    const ranked = filterAndRankWebResults(
+      [
+        {
+          title: 'TGA 2026 遊戲大獎揭曉',
+          url: 'https://game.ettoday.net/article/12345',
+          snippet: 'ETtoday遊戲雲報導 TGA 2026 遊戲獲獎名單',
+          score: 2.0,
+        },
+        {
+          title: 'TGA 2026 年度游戏获奖名单汇总',
+          url: 'https://www.gcores.com/articles/99999',
+          snippet: 'TGA 2026 年度游戏完整获奖名单',
+          score: 1.9,
+        },
+      ],
+      'TGA 2026 游戏获奖',
+      'zh',
+      3
+    );
+    expect(ranked).toHaveLength(1);
+    expect(ranked[0].url).toBe('https://www.gcores.com/articles/99999');
+
+    // Keep Taiwan results when user explicitly asks about Taiwan
+    const rankedTaiwan = filterAndRankWebResults(
+      [
+        {
+          title: '台湾故宫博物院开放时间',
+          url: 'https://www.npm.gov.tw/info',
+          snippet: '台北故宫博物院最新开放时间与门票',
+          score: 1.8,
+        },
+      ],
+      '台湾故宫开放时间',
+      'zh',
+      3
+    );
+    expect(rankedTaiwan).toHaveLength(1);
+
+    // Verify DeepSeek official standalone Search API reuses DeepSeek API key and filters Taiwan noise
     let dsSearchUrl = '';
+    let dsSearchBody = '';
     const dsResults = await performWebSearch({
-      query: '今天有什么科技新闻',
+      query: '今年TGA游戏获奖',
       llmBaseUrl: 'https://api.deepseek.com/v1',
       llmApiKey: 'sk-ds-test',
-      fetchImpl: async (input) => {
+      fetchImpl: async (input, init) => {
         dsSearchUrl = String(input);
+        dsSearchBody = String(init?.body ?? '');
         return new Response(
           JSON.stringify({
             results: [
               {
-                title: '每日科技速递',
-                url: 'https://news.example.cn/tech',
-                summary: '今日重要科技进展摘要',
+                title: '台灣遊戲新聞 TGA',
+                url: 'https://gnn.gamer.com.tw/detail.php?sn=1',
+                summary: 'TGA 遊戲獲獎',
+                rerank_score: 2.1,
+              },
+              {
+                title: '2026 TGA 游戏大奖获奖名单',
+                url: 'https://news.example.cn/tga-2026',
+                summary: '2026年 TGA 年度游戏与全部奖项获奖名单',
+                rerank_score: 2.0,
               },
             ],
           }),
@@ -1620,13 +1677,9 @@ describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist
       },
     });
     expect(dsSearchUrl).toBe('https://api.deepseek.com/v1/tools/search');
-    expect(dsResults).toEqual([
-      {
-        title: '每日科技速递',
-        url: 'https://news.example.cn/tech',
-        snippet: '今日重要科技进展摘要',
-      },
-    ]);
+    expect(dsSearchBody).toContain('ori_question');
+    expect(dsResults).toHaveLength(1);
+    expect(dsResults[0].url).toBe('https://news.example.cn/tga-2026');
 
     // Verify OpenAICompatibleClient passes enable_search on DashScope, injects real-time clock & webResults
     let capturedBody = '';
@@ -1668,21 +1721,31 @@ describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist
     expect(capturedBody).toContain('2026/12/16 星期三 14:50');
     expect(capturedBody).toContain('2026 进展报告');
 
-    // Verify Bing CN News RSS parsing & performWebSearch routing
-    const rssXml = `<rss><channel><item><title><![CDATA[归并排序详解]]></title><link>https://example.com/merge</link><description>时间复杂度 &lt;b&gt;O(n log n)&lt;/b&gt;</description></item></channel></rss>`;
-    const parsedRss = parseBingRssItems(rssXml, 3);
-    expect(parsedRss).toHaveLength(1);
-    expect(parsedRss[0]).toEqual({
-      title: '归并排序详解',
-      url: 'https://example.com/merge',
-      snippet: '时间复杂度 O(n log n)',
-    });
+    // Verify Google News RSS parsing (<source url>, <pubDate>) & Taiwan publisher filtering
+    const rssXml = `<rss><channel>
+      <item>
+        <title>TGA 2026 汇总：GTA 6 拿下年度游戏 - 爱范儿</title>
+        <link>https://news.google.com/rss/articles/abc</link>
+        <pubDate>Fri, 11 Dec 2026 05:17:44 GMT</pubDate>
+        <description>&lt;a href="https://news.google.com/rss/articles/abc"&gt;TGA 2026 汇总&lt;/a&gt;</description>
+        <source url="https://www.ifanr.com">爱范儿</source>
+      </item>
+      <item>
+        <title>TGA 2026 遊戲大獎 - ETtoday</title>
+        <link>https://news.google.com/rss/articles/tw1</link>
+        <pubDate>Fri, 11 Dec 2026 05:00:00 GMT</pubDate>
+        <description>ETtoday遊戲雲</description>
+        <source url="https://game.ettoday.net">ETtoday</source>
+      </item>
+    </channel></rss>`;
+    const parsedRss = parseBingRssItems(rssXml, 5);
+    expect(parsedRss).toHaveLength(2);
+    expect(parsedRss[0].snippet).toContain('2026-12-11');
+    expect(parsedRss[0].snippet).toContain('爱范儿');
+    expect(parsedRss[0].sourceUrl).toBe('https://www.ifanr.com');
 
-    const rssResults = await performWebSearch({
-      query: '归并排序',
-      preferNoCorsRss: true,
-      fetchImpl: async () => new Response(rssXml, { status: 200 }),
-    });
-    expect(rssResults[0].title).toBe('归并排序详解');
+    const filteredRss = filterAndRankWebResults(parsedRss, 'TGA 2026 游戏获奖', 'zh', 5);
+    expect(filteredRss).toHaveLength(1);
+    expect(filteredRss[0].sourceUrl).toBe('https://www.ifanr.com');
   });
 });
