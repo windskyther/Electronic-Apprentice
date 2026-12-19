@@ -12,17 +12,17 @@
 Web · Windows Desktop · Android
 
 <p>
-  <a href="https://github.com/windskyther/Electronic-Apprentice/releases/latest/download/ge-fera-windows-x64-setup.exe">
+  <a href="https://github.com/windskyther/ge-fera_An-Electronic-Apprentice/releases/latest/download/ge-fera-windows-x64-setup.exe">
     <img src="https://img.shields.io/badge/Windows_Desktop-下载安装包_(.exe)-1c1917?style=for-the-badge&logo=windows11&logoColor=faf6f2" alt="Download Windows Desktop" />
   </a>
   &nbsp;
-  <a href="https://github.com/windskyther/Electronic-Apprentice/releases/latest/download/ge-fera-android.apk">
+  <a href="https://github.com/windskyther/ge-fera_An-Electronic-Apprentice/releases/latest/download/ge-fera-android.apk">
     <img src="https://img.shields.io/badge/Android-下载安装包_(.apk)-0f766e?style=for-the-badge&logo=android&logoColor=ffffff" alt="Download Android APK" />
   </a>
 </p>
 
 <p>
-  <a href="https://github.com/windskyther/Electronic-Apprentice/releases">全部版本 Releases</a>
+  <a href="https://github.com/windskyther/ge-fera_An-Electronic-Apprentice/releases">全部版本 Releases</a>
   &nbsp;·&nbsp;
   <a href="./LICENSE">MIT License</a>
 </p>
@@ -75,7 +75,7 @@ npm --prefix mobile run android:sync
 ## 目录结构
 
 ```text
-Electronic-Apprentice/
+ge-fera_An-Electronic-Apprentice/
 ├── web/                # Web 核心（React 19 + Vite + TypeScript + React Flow + Dexie）
 │   ├── public/         # ge-fēra Logo 与 PWA 清单
 │   ├── src/
