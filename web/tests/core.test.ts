@@ -1717,9 +1717,57 @@ describe('ge-fēra cross-course knowledge search, SM-2 review, and reader assist
       ],
     });
     expect(decision.reply).toBe('最新进展已查到');
+    expect(decision.relevantWebIndices).toEqual([]);
     expect(capturedBody).toContain('"enable_search":true');
     expect(capturedBody).toContain('2026/12/16 星期三 14:50');
     expect(capturedBody).toContain('2026 进展报告');
+
+    // Verify relevantWebIndices accepts both numbers and "W1" labels cleanly
+    const mockWithWebIdx: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  '{"reply":"已查到","route":"none","autoNavigate":false,"relevantWebIndices":["W1", 2]}',
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    const webIdxDecision = await new StudyRouterEngine(
+      new OpenAICompatibleClient({
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-test',
+        model: 'deepseek-chat',
+        fetchImpl: mockWithWebIdx,
+      })
+    ).route({
+      userText: 'TGA',
+      attachedFiles: [],
+      courses: [],
+      documents: [],
+      sessions: [],
+      knowledgeHits: [],
+    });
+    expect(webIdxDecision.relevantWebIndices).toEqual([1, 2]);
+
+    // Verify performWebSearch NEVER hangs on a stalled mobile/network socket
+    const neverResolvingFetch: typeof fetch = () => new Promise<Response>(() => {});
+    const t0 = Date.now();
+    const timedOutResults = await performWebSearch({
+      query: 'TGA 2026',
+      llmBaseUrl: 'https://api.deepseek.com/v1',
+      llmApiKey: 'sk-test',
+      preferNativeHttp: true,
+      requestTimeoutMs: 60,
+      timeoutMs: 120,
+      fetchImpl: neverResolvingFetch,
+    });
+    expect(timedOutResults).toEqual([]);
+    expect(Date.now() - t0).toBeLessThan(800);
 
     // Verify Google News RSS parsing (<source url>, <pubDate>) & Taiwan publisher filtering
     const rssXml = `<rss><channel>

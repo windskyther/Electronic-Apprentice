@@ -63,6 +63,8 @@ interface CapacitorBridgeGlobals {
           method?: string;
           headers?: Record<string, string>;
           data?: unknown;
+          connectTimeout?: number;
+          readTimeout?: number;
         }) => Promise<{ status: number; data: unknown; headers?: Record<string, string> }>;
       };
     };
@@ -76,9 +78,11 @@ export function isCapacitorNativeRuntime(): boolean {
 }
 
 /**
- * Native CORS-free fetch strictly for web search requests:
- * - Tauri desktop -> Rust HTTP plugin
- * - Android Capacitor -> built-in CapacitorHttp (leaves global fetch untouched for SSE streaming)
+ * Search-specific fetch adapter:
+ * - Tauri desktop -> Rust HTTP plugin (no CORS)
+ * - Android Capacitor -> standard WebView fetch for all CORS-enabled APIs (DeepSeek, Tavily, Bocha,
+ *   Wikipedia, OpenAlex) so it shares Chromium's proven network/VPN stack and AbortController timeouts;
+ *   only non-CORS RSS feeds (news.google.com) go through CapacitorHttp with strict timeouts.
  * - Web -> standard browser fetch
  */
 export function getWebSearchFetch(): typeof fetch {
@@ -89,34 +93,60 @@ export function getWebSearchFetch(): typeof fetch {
     typeof window !== 'undefined'
       ? (window as unknown as CapacitorBridgeGlobals).Capacitor?.Plugins?.CapacitorHttp
       : undefined;
+  const nativeFetch = globalThis.fetch.bind(globalThis);
+
   if (isCapacitorNativeRuntime() && capHttp?.request) {
     return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      let needsNativeCorsBypass = false;
+      try {
+        const host = new URL(url).hostname.toLowerCase();
+        needsNativeCorsBypass = host === 'news.google.com';
+      } catch {
+        needsNativeCorsBypass = false;
+      }
+
+      if (!needsNativeCorsBypass) {
+        return nativeFetch(input, init);
+      }
+
       const headers: Record<string, string> = {};
       if (init?.headers) {
         new Headers(init.headers).forEach((value, key) => {
           headers[key] = value;
         });
       }
-      let data: unknown = init?.body;
-      if (typeof data === 'string' && headers['content-type']?.includes('application/json')) {
-        try {
-          data = JSON.parse(data);
-        } catch {
-          // keep raw string
-        }
-      }
-      const res = await capHttp.request({
-        url,
-        method: (init?.method || 'GET').toUpperCase(),
-        headers,
-        data,
+      const timeoutMs = 4800;
+      const res = await new Promise<{ status: number; data: unknown }>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          reject(new Error('Native HTTP search timeout'));
+        }, timeoutMs);
+        capHttp
+          .request({
+            url,
+            method: (init?.method || 'GET').toUpperCase(),
+            headers,
+            connectTimeout: 4000,
+            readTimeout: 4500,
+          })
+          .then((r) => {
+            window.clearTimeout(timer);
+            resolve(r);
+          })
+          .catch((err) => {
+            window.clearTimeout(timer);
+            reject(err);
+          });
       });
+
       const bodyStr = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '');
-      return new Response(bodyStr, { status: res.status || 200 });
+      const safeStatus =
+        typeof res.status === 'number' && res.status >= 200 && res.status <= 599 ? res.status : 502;
+      return new Response(bodyStr, { status: safeStatus });
     };
   }
-  return globalThis.fetch.bind(globalThis);
+  return nativeFetch;
 }
 
 export async function setDesktopAlwaysOnTop(pinned: boolean): Promise<boolean> {

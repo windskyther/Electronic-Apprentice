@@ -108,9 +108,9 @@ interface AppState {
   isGeneratingQuestions: boolean;
   isExtractingOutline: boolean;
   isAssistingReader: boolean;
-  isRoutingHome: boolean;
+  routingHomeByConv: Record<string, boolean>;
+  streamingHomeReplyByConv: Record<string, string>;
   isAnalyzingCapture: boolean;
-  streamingHomeReply: string;
   streamingTeachingReply: string;
   errorBanner: string | null;
 
@@ -422,6 +422,8 @@ function createPresetSessionObject(
   };
 }
 
+const deletedHomeConvIds = new Set<string>();
+
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
 
@@ -455,9 +457,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   isGeneratingQuestions: false,
   isExtractingOutline: false,
   isAssistingReader: false,
-  isRoutingHome: false,
+  routingHomeByConv: {},
+  streamingHomeReplyByConv: {},
   isAnalyzingCapture: false,
-  streamingHomeReply: '',
   streamingTeachingReply: '',
   errorBanner: null,
 
@@ -617,7 +619,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   syncFromStorage: async () => {
-    if (get().isTeaching || get().isExamining || get().isGeneratingQuestions) return;
+    if (
+      get().isTeaching ||
+      get().isExamining ||
+      get().isGeneratingQuestions ||
+      Object.keys(get().routingHomeByConv).length > 0
+    ) {
+      return;
+    }
     const rawSavedSettings = await db.settings.get('default');
     const savedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...rawSavedSettings, id: 'default' };
     const [
@@ -700,7 +709,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       activeHomeConversationId: null,
       homeMessages: [],
-      streamingHomeReply: '',
       activeView: 'today',
       errorBanner: null,
     });
@@ -731,15 +739,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   deleteHomeConversation: async (conversationId) => {
+    deletedHomeConvIds.add(conversationId);
     await db.homeConversations.delete(conversationId);
     const remaining = get().homeConversations.filter((c) => c.id !== conversationId);
     const wasActive = get().activeHomeConversationId === conversationId;
     const nextActive = wasActive ? remaining[0] ?? null : null;
-    set((state) => ({
-      homeConversations: remaining,
-      activeHomeConversationId: wasActive ? nextActive?.id ?? null : state.activeHomeConversationId,
-      homeMessages: wasActive ? nextActive?.messages ?? [] : state.homeMessages,
-    }));
+    set((state) => {
+      const nextRouting = { ...state.routingHomeByConv };
+      const nextStreaming = { ...state.streamingHomeReplyByConv };
+      delete nextRouting[conversationId];
+      delete nextStreaming[conversationId];
+      return {
+        homeConversations: remaining,
+        activeHomeConversationId: wasActive ? nextActive?.id ?? null : state.activeHomeConversationId,
+        homeMessages: wasActive ? nextActive?.messages ?? [] : state.homeMessages,
+        routingHomeByConv: nextRouting,
+        streamingHomeReplyByConv: nextStreaming,
+      };
+    });
     void broadcastCrossWindowSync();
   },
 
@@ -1004,7 +1021,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   sendHomeMessage: async (rawText, files = [], images = [], options) => {
     const text = rawText.trim();
-    if ((!text && files.length === 0 && images.length === 0) || get().isRoutingHome) return;
+    if (!text && files.length === 0 && images.length === 0) return;
+
+    const existingConv = get().activeHomeConversationId
+      ? get().homeConversations.find((c) => c.id === get().activeHomeConversationId) ?? null
+      : null;
+    // Only block duplicate sends within the same conversation; other/new conversations run in parallel
+    if (existingConv && get().routingHomeByConv[existingConv.id]) return;
 
     const now = Date.now();
     const isEnInit = get().settings.language === 'en';
@@ -1020,12 +1043,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: now,
     };
 
-    const existingConv = get().activeHomeConversationId
-      ? get().homeConversations.find((c) => c.id === get().activeHomeConversationId) ?? null
-      : null;
     const previousMessages = existingConv?.messages ?? [];
     const targetConvId =
       existingConv?.id ?? `hconv_${now}_${Math.random().toString(36).slice(2, 6)}`;
+    deletedHomeConvIds.delete(targetConvId);
+
     const updatedConvWithUser: HomeConversation = existingConv
       ? {
           ...existingConv,
@@ -1047,13 +1069,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       ],
       activeHomeConversationId: targetConvId,
       homeMessages: updatedConvWithUser.messages,
-      isRoutingHome: true,
-      streamingHomeReply: '',
+      routingHomeByConv: { ...state.routingHomeByConv, [targetConvId]: true },
+      streamingHomeReplyByConv: { ...state.streamingHomeReplyByConv, [targetConvId]: '' },
       errorBanner: null,
     }));
     await db.homeConversations.put(updatedConvWithUser);
 
     const persistAssistantMsg = async (assistantMsg: HomeChatMessage) => {
+      if (deletedHomeConvIds.has(targetConvId)) return;
       const latestConv =
         get().homeConversations.find((c) => c.id === targetConvId) ?? updatedConvWithUser;
       const finalConv: HomeConversation = {
@@ -1062,15 +1085,20 @@ export const useAppStore = create<AppState>((set, get) => ({
         updatedAt: assistantMsg.timestamp,
       };
       await db.homeConversations.put(finalConv);
-      set((state) => ({
-        homeConversations: [
-          finalConv,
-          ...state.homeConversations.filter((c) => c.id !== targetConvId),
-        ],
-        homeMessages:
-          state.activeHomeConversationId === targetConvId ? finalConv.messages : state.homeMessages,
-        streamingHomeReply: '',
-      }));
+      set((state) => {
+        if (deletedHomeConvIds.has(targetConvId)) return {};
+        const nextStreaming = { ...state.streamingHomeReplyByConv };
+        delete nextStreaming[targetConvId];
+        return {
+          homeConversations: [
+            finalConv,
+            ...state.homeConversations.filter((c) => c.id !== targetConvId),
+          ],
+          homeMessages:
+            state.activeHomeConversationId === targetConvId ? finalConv.messages : state.homeMessages,
+          streamingHomeReplyByConv: nextStreaming,
+        };
+      });
       void broadcastCrossWindowSync();
     };
 
@@ -1232,7 +1260,15 @@ export const useAppStore = create<AppState>((set, get) => ({
           })),
         },
         {
-          onReplyStream: (partial) => set({ streamingHomeReply: partial }),
+          onReplyStream: (partial) => {
+            if (deletedHomeConvIds.has(targetConvId)) return;
+            set((state) => ({
+              streamingHomeReplyByConv: {
+                ...state.streamingHomeReplyByConv,
+                [targetConvId]: partial,
+              },
+            }));
+          },
         }
       );
 
@@ -1243,14 +1279,15 @@ export const useAppStore = create<AppState>((set, get) => ({
           : undefined;
 
       if (decision.newCourse?.name) {
+        const prevView = get().activeView;
         const created = await get().createCourse({
           name: decision.newCourse.name,
           code: decision.newCourse.code,
           category: decision.newCourse.category,
         });
         resolvedCourseId = created.id;
-        // Restore view to 'today' so we decide navigation cleanly below
-        set({ activeView: 'today' });
+        // Restore whatever view the user is currently on so background chats never hijack navigation
+        set({ activeView: prevView });
       }
 
       if (!resolvedCourseId) {
@@ -1334,6 +1371,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         let sessionId = validTargetSessionId;
         if (!sessionId) {
           if (validTargetDocId && resolvedCourseId) {
+            const prevView = get().activeView;
             const launched = await get().launchApprenticeFromDocument({
               courseId: resolvedCourseId,
               documentId: validTargetDocId,
@@ -1341,8 +1379,9 @@ export const useAppStore = create<AppState>((set, get) => ({
               location: decision.targetLocation ?? undefined,
             });
             sessionId = launched.id;
-            set({ activeView: 'today' });
+            set({ activeView: prevView });
           } else {
+            const prevView = get().activeView;
             const created = await get().createFreeTalkSession({
               courseId: resolvedCourseId,
               initialMessage: decision.apprenticeStarterMessage ?? undefined,
@@ -1359,7 +1398,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 sessions: s.sessions.map((item) => (item.id === renamed.id ? renamed : item)),
               }));
             }
-            set({ activeView: 'today' });
+            set({ activeView: prevView });
           }
         }
         actions.push({
@@ -1425,10 +1464,18 @@ export const useAppStore = create<AppState>((set, get) => ({
           location: h.location,
         }));
 
-      const webSources =
-        webResults.length > 0
-          ? webResults.slice(0, 3).map((w) => ({ title: w.title, url: w.url }))
-          : undefined;
+      // Only attach web sources explicitly confirmed as strongly relevant by the router LLM
+      const approvedWebIndices = Array.from(new Set(decision.relevantWebIndices ?? []));
+      const seenWebUrls = new Set<string>();
+      const webSourcesList: Array<{ title: string; url: string }> = [];
+      for (const idx of approvedWebIndices) {
+        const hit = webResults[idx - 1];
+        if (!hit || !hit.url || seenWebUrls.has(hit.url)) continue;
+        seenWebUrls.add(hit.url);
+        webSourcesList.push({ title: hit.title, url: hit.url });
+        if (webSourcesList.length >= 3) break;
+      }
+      const webSources = webSourcesList.length > 0 ? webSourcesList : undefined;
 
       const assistantMsg: HomeChatMessage = {
         id: `hm_a_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
@@ -1442,18 +1489,31 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       await persistAssistantMsg(assistantMsg);
 
-      if (pendingNavigation) {
+      if (pendingNavigation && get().activeHomeConversationId === targetConvId && get().activeView === 'today') {
         const nav = pendingNavigation;
         window.setTimeout(() => {
-          nav();
+          if (get().activeHomeConversationId === targetConvId) {
+            nav();
+          }
         }, 280);
       }
     } catch (err) {
-      set({
-        errorBanner: `请求失败：${err instanceof Error ? err.message : String(err)}`,
-      });
+      if (get().activeHomeConversationId === targetConvId) {
+        set({
+          errorBanner: `请求失败：${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
     } finally {
-      set({ isRoutingHome: false, streamingHomeReply: '' });
+      set((state) => {
+        const nextRouting = { ...state.routingHomeByConv };
+        const nextStreaming = { ...state.streamingHomeReplyByConv };
+        delete nextRouting[targetConvId];
+        delete nextStreaming[targetConvId];
+        return {
+          routingHomeByConv: nextRouting,
+          streamingHomeReplyByConv: nextStreaming,
+        };
+      });
     }
   },
 

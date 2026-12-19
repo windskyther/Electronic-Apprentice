@@ -134,9 +134,9 @@ export default function App() {
     isGeneratingQuestions,
     isExtractingOutline,
     isAssistingReader,
-    isRoutingHome,
+    routingHomeByConv,
+    streamingHomeReplyByConv,
     isAnalyzingCapture,
-    streamingHomeReply,
     streamingTeachingReply,
     errorBanner,
     highlightedMessageId,
@@ -1129,6 +1129,7 @@ export default function App() {
           ) : (
             homeConversations.map((conv) => {
               const active = conv.id === activeHomeConversationId && activeView === 'today';
+              const isConvStreaming = Boolean(routingHomeByConv[conv.id]);
               return (
                 <div
                   key={conv.id}
@@ -1142,7 +1143,12 @@ export default function App() {
                       : 'text-[#57534e] hover:bg-[#efeae4] hover:text-[#1c1917]'
                   }`}
                 >
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium">{conv.title}</span>
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    {isConvStreaming && (
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-teal-600 animate-pulse" />
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-xs font-medium">{conv.title}</span>
+                  </div>
                   <button
                     type="button"
                     onClick={(e) => {
@@ -1220,8 +1226,14 @@ export default function App() {
                   courses={courses}
                   reviewCards={reviewCards}
                   dismissedReviewIds={dismissedReviewIds}
-                  isRouting={isRoutingHome}
-                  streamingReply={streamingHomeReply}
+                  isRouting={Boolean(
+                    activeHomeConversationId && routingHomeByConv[activeHomeConversationId]
+                  )}
+                  streamingReply={
+                    activeHomeConversationId
+                      ? streamingHomeReplyByConv[activeHomeConversationId] ?? ''
+                      : ''
+                  }
                   onSend={sendHomeMessage}
                   onClearMessages={clearHomeMessages}
                   onTriggerAction={(action) => {
@@ -2011,6 +2023,7 @@ export default function App() {
         open={mobileDrawerOpen && activeView === 'today'}
         conversations={homeConversations}
         activeConversationId={activeHomeConversationId}
+        routingByConv={routingHomeByConv}
         onClose={() => setMobileDrawerOpen(false)}
         onSelectConversation={selectHomeConversation}
         onNewConversation={() => {

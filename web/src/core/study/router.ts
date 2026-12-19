@@ -123,6 +123,18 @@ export const HomeRouteDecisionSchema = z.object({
         .filter((n) => Number.isInteger(n) && n >= 1);
     }, z.array(z.number().int().positive()))
     .default([]),
+  relevantWebIndices: z
+    .preprocess((v) => {
+      if (!Array.isArray(v)) return [];
+      return v
+        .map((n) => {
+          if (typeof n === 'number') return n;
+          const cleaned = String(n).replace(/^W/i, '').trim();
+          return Number.parseInt(cleaned, 10);
+        })
+        .filter((n) => Number.isInteger(n) && n >= 1);
+    }, z.array(z.number().int().positive()))
+    .default([]),
 });
 
 export type HomeRouteDecision = z.infer<typeof HomeRouteDecisionSchema>;
@@ -234,6 +246,7 @@ export function buildHomeRouterMessages(ctx: HomeRouteContext): ChatMessage[] {
 - 若用户明确发出跳转指令（如“打开…精读”“去教小悟”“帮我建一门课并进入” / "open reader", "quiz my AI student", "create course"），设 autoNavigate: true；若只是问答或顺手记一条笔记，设 autoNavigate: false。
 - 只允许引用下方列表中真实存在的 targetCourseId / targetDocumentId / targetSessionId，严禁编造 ID。
 - **严禁强行关联无关资料**：若用户提问的主题在已有课程资料或【本地知识库检索命中】中没有直接对应内容（例如问一个尚未入库的算法/概念），必须把 targetDocumentId、targetSessionId、actionLabel 均设为 null，并把 relevantHitIndices 设为 []！只有真正强相关且回复中可对照的命中才填入 relevantHitIndices。
+- **严禁硬凑联网网址**：仅当你的回复确实依据了【实时联网检索结果】中某些高度相关的网页时，才将对应编号（如 [1] 或 [1, 2]，对应 [W1]、[W2]）填入 relevantWebIndices；若问题不需要网页来源（如概念讲解、公式推导、闲聊）或检索结果不够强相关，必须填 []！宁缺毋滥，不要凑数。
 - 回复 reply 必须简洁凝练，不要说废话或自我吹嘘。
 
 请严格输出合法 JSON（务必把 "reply" 放在第一个字段）：
@@ -250,7 +263,8 @@ export function buildHomeRouterMessages(ctx: HomeRouteContext): ChatMessage[] {
   "apprenticeTopic": "新建小悟课题名或 null",
   "apprenticeStarterMessage": "若用户已在对话里直接开始讲知识点，可提取供小悟首轮接收，否则 null",
   "actionLabel": "简短跳转按钮文案（仅在需要跳转或存在强相关原文时填写，否则 null）",
-  "relevantHitIndices": [1]
+  "relevantHitIndices": [1],
+  "relevantWebIndices": []
 }`,
     },
     {

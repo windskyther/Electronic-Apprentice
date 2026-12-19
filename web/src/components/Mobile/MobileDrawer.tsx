@@ -15,6 +15,7 @@ interface MobileDrawerProps {
   open: boolean;
   conversations: HomeConversation[];
   activeConversationId: string | null;
+  routingByConv?: Record<string, boolean>;
   onClose: () => void;
   onSelectConversation: (id: string) => void;
   onNewConversation: () => void;
@@ -51,6 +52,7 @@ export function MobileDrawer({
   open,
   conversations,
   activeConversationId,
+  routingByConv = {},
   onClose,
   onSelectConversation,
   onNewConversation,
@@ -185,7 +187,12 @@ export function MobileDrawer({
         }`}
       >
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-medium">{conv.title}</div>
+          <div className="flex items-center gap-2">
+            {routingByConv[conv.id] && (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-teal-600 animate-pulse" />
+            )}
+            <span className="min-w-0 flex-1 truncate text-[14px] font-medium">{conv.title}</span>
+          </div>
           {snippet && (
             <div className="mt-0.5 truncate text-[11.5px] text-[#78716c]">{snippet}</div>
           )}

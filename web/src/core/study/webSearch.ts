@@ -488,13 +488,44 @@ export interface PerformWebSearchOptions {
   preferNativeHttp?: boolean;
   /** True during Vite dev server where `/api/google-news` proxies to Google News RSS */
   useDevProxy?: boolean;
+  /** Per-request timeout in ms (default 4800) so unreachable hosts never freeze mobile/web UI */
+  requestTimeoutMs?: number;
+  /** Hard overall ceiling in ms for the entire search phase (default 6500) */
+  timeoutMs?: number;
   limit?: number;
   fetchImpl?: typeof fetch;
 }
 
+function createTimedFetch(baseFetch: typeof fetch, timeoutMs: number): typeof fetch {
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timerId = setTimeout(() => {
+        try {
+          controller?.abort();
+        } catch {
+          // ignore abort errors
+        }
+        reject(new Error(`Web search request timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    });
+
+    try {
+      const mergedInit: RequestInit = controller
+        ? { ...init, signal: init?.signal ?? controller.signal }
+        : { ...init };
+      return await Promise.race([baseFetch(input, mergedInit), timeoutPromise]);
+    } finally {
+      if (timerId !== null) clearTimeout(timerId);
+    }
+  };
+}
+
 /**
- * Executes a best-effort web search for LLM grounding.
- * Never throws; returns [] if offline or unreachable so chat still completes cleanly.
+ * Executes a best-effort web search for LLM grounding with strict per-request and total timeouts.
+ * Never throws and never hangs; returns [] if offline or unreachable so chat completes cleanly.
  */
 export async function performWebSearch(
   options: PerformWebSearchOptions
@@ -503,69 +534,87 @@ export async function performWebSearch(
   if (!rawQuery) return [];
   const cleanQuery = normalizeSearchQuery(rawQuery);
   const limit = options.limit ?? 5;
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const baseFetch = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const reqTimeout = options.requestTimeoutMs ?? 4800;
+  const totalTimeout = options.timeoutMs ?? 6500;
+  const fetchImpl = createTimedFetch(baseFetch, reqTimeout);
   const key = options.searchApiKey?.trim() ?? '';
   const lang = options.language ?? 'zh';
 
-  // 1. Optional dedicated search API key (Tavily `tvly-...` or Bocha `sk-...`)
-  if (key) {
-    try {
-      const raw = key.startsWith('tvly-')
-        ? await searchWithTavily(cleanQuery, key, fetchImpl, limit)
-        : await searchWithBocha(cleanQuery, key, fetchImpl, limit);
-      const filtered = filterAndRankWebResults(raw, cleanQuery, lang, limit);
-      if (filtered.length > 0) return filtered;
-    } catch {
-      // fall through
+  const runSearch = async (): Promise<WebSearchResult[]> => {
+    // 1. Optional dedicated search API key (Tavily `tvly-...` or Bocha `sk-...`)
+    if (key) {
+      try {
+        const raw = key.startsWith('tvly-')
+          ? await searchWithTavily(cleanQuery, key, fetchImpl, limit)
+          : await searchWithBocha(cleanQuery, key, fetchImpl, limit);
+        const filtered = filterAndRankWebResults(raw, cleanQuery, lang, limit);
+        if (filtered.length > 0) return filtered;
+      } catch {
+        // fall through
+      }
     }
-  }
 
-  // 2. DeepSeek official Search API (reuses user's existing DeepSeek API key — zero extra setup)
-  if (
-    options.llmBaseUrl &&
-    detectNativeWebSearchProvider(options.llmBaseUrl) === 'deepseek' &&
-    options.llmApiKey?.trim()
-  ) {
-    try {
-      const dsRaw = await searchWithDeepSeek(
-        cleanQuery,
-        rawQuery,
-        options.llmApiKey.trim(),
-        fetchImpl,
-        limit
+    // 2. DeepSeek official Search API (reuses user's existing DeepSeek API key — zero extra setup)
+    if (
+      options.llmBaseUrl &&
+      detectNativeWebSearchProvider(options.llmBaseUrl) === 'deepseek' &&
+      options.llmApiKey?.trim()
+    ) {
+      try {
+        const dsRaw = await searchWithDeepSeek(
+          cleanQuery,
+          rawQuery,
+          options.llmApiKey.trim(),
+          fetchImpl,
+          limit
+        );
+        const filtered = filterAndRankWebResults(dsRaw, cleanQuery, lang, limit);
+        if (filtered.length > 0) return filtered;
+      } catch {
+        // fall through
+      }
+    }
+
+    // 3. Zero-key fallback: real-time Google News RSS (zh-CN / en-US) + Simplified Chinese Wikipedia + academic-only OpenAlex
+    const fallbackTasks: Array<Promise<WebSearchResult[]>> = [
+      searchWikipediaCors(cleanQuery, lang, fetchImpl, Math.min(4, limit)),
+    ];
+    if (options.preferNativeHttp || options.useDevProxy) {
+      fallbackTasks.unshift(
+        searchGoogleNewsRss(
+          cleanQuery,
+          lang,
+          fetchImpl,
+          limit,
+          Boolean(options.useDevProxy && !options.preferNativeHttp)
+        )
       );
-      const filtered = filterAndRankWebResults(dsRaw, cleanQuery, lang, limit);
-      if (filtered.length > 0) return filtered;
-    } catch {
-      // fall through
     }
-  }
-
-  // 3. Zero-key fallback: real-time Google News RSS (zh-CN / en-US) + Simplified Chinese Wikipedia + academic-only OpenAlex
-  const fallbackTasks: Array<Promise<WebSearchResult[]>> = [
-    searchWikipediaCors(cleanQuery, lang, fetchImpl, Math.min(4, limit)),
-  ];
-  if (options.preferNativeHttp || options.useDevProxy) {
-    fallbackTasks.unshift(
-      searchGoogleNewsRss(
-        cleanQuery,
-        lang,
-        fetchImpl,
-        limit,
-        Boolean(options.useDevProxy && !options.preferNativeHttp)
-      )
-    );
-  }
-  if (isAcademicSearchQuery(cleanQuery)) {
-    fallbackTasks.push(searchOpenAlexCors(cleanQuery, fetchImpl, Math.min(3, limit)));
-  }
-
-  const settled = await Promise.allSettled(fallbackTasks);
-  const combined: WebSearchResult[] = [];
-  for (const s of settled) {
-    if (s.status === 'fulfilled') {
-      combined.push(...s.value);
+    if (isAcademicSearchQuery(cleanQuery)) {
+      fallbackTasks.push(searchOpenAlexCors(cleanQuery, fetchImpl, Math.min(3, limit)));
     }
+
+    const settled = await Promise.allSettled(fallbackTasks);
+    const combined: WebSearchResult[] = [];
+    for (const s of settled) {
+      if (s.status === 'fulfilled') {
+        combined.push(...s.value);
+      }
+    }
+    return filterAndRankWebResults(combined, cleanQuery, lang, limit);
+  };
+
+  let ceilingTimer: ReturnType<typeof setTimeout> | null = null;
+  const ceilingPromise = new Promise<WebSearchResult[]>((resolve) => {
+    ceilingTimer = setTimeout(() => resolve([]), totalTimeout);
+  });
+
+  try {
+    return await Promise.race([runSearch(), ceilingPromise]);
+  } catch {
+    return [];
+  } finally {
+    if (ceilingTimer !== null) clearTimeout(ceilingTimer);
   }
-  return filterAndRankWebResults(combined, cleanQuery, lang, limit);
 }
